@@ -68,9 +68,9 @@ android {
         create("fdroid") {
             dimension = "version"
             // F-Droid builds will use their own signing
-            // Only include ARM architectures for F-Droid (no x86 emulator support)
+            // Only include arm64-v8a for Pixel 9 / modern Android devices
             ndk {
-                abiFilters += setOf("arm64-v8a", "armeabi-v7a")
+                abiFilters += setOf("arm64-v8a")
             }
             // Type-safe flavor check for code that adapts to F-Droid (everything
             // unlocked, tip-jar instead of Pro). Beats matching BuildConfig.FLAVOR
@@ -119,9 +119,11 @@ android {
                 "proguard-rules.pro"
             )
 
-            // Use release signing only if a keystore is configured (signingConfigs
-            // above skips creating it for F-Droid builds)
-            signingConfigs.findByName("release")?.takeIf { it.storeFile != null }?.let { signingConfig = it }
+            // Use release signing if a keystore is configured; otherwise fall back to
+            // the debug key so CI builds produce a directly installable, R8-shrunk APK.
+            signingConfig = signingConfigs.findByName("release")
+                ?.takeIf { it.storeFile != null }
+                ?: signingConfigs.getByName("debug")
 
             // Include debug symbols for native crashes
             ndk {
