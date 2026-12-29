@@ -130,6 +130,7 @@
     <string name="manage_accounts_empty_title">حسابی وجود ندارد</string>
     <string name="manage_accounts_empty_description">برای شروع ردیابی، اولین حساب بانکی خود را اضافه کنید.</string>
     <string name="manage_accounts_section_bank">حساب‌های بانکی</string>
+    <!-- The sheet that picks an account for a new transaction -->
     <string name="manage_accounts_section_unlinked_cards">کارت‌های متصل‌نشده</string>
     <string name="manage_accounts_section_credit_cards">کارت‌های اعتباری</string>
     <!-- Bank loan accounts (home/car/personal loan), not the Lent/Borrowed Loans screen -->
@@ -327,4 +328,6 @@
     <string name="net_worth_assets">حساب‌ها</string>
     <string name="net_worth_cards">کارت‌های اعتباری</string>
     <string name="net_worth_loans">وام‌ها</string>
+    <!-- Opens the list of payments whose bank message named no account (#801) -->
+    <!-- Account menu: new messages from this bank with no account number no longer go to this account -->
 </resources>

@@ -128,6 +128,7 @@
     <string name="manage_accounts_empty_title">No hay cuentas</string>
     <string name="manage_accounts_empty_description">Agrega tu primera cuenta bancaria para empezar.</string>
     <string name="manage_accounts_section_bank">Cuentas bancarias</string>
+    <!-- The sheet that picks an account for a new transaction -->
     <string name="manage_accounts_section_unlinked_cards">Tarjetas sin vincular</string>
     <string name="manage_accounts_section_credit_cards">Tarjetas de crédito</string>
     <!-- Bank loan accounts (home/car/personal loan), not the Lent/Borrowed Loans screen -->
@@ -276,4 +277,6 @@
     <string name="loan_detail_add">Agregar</string>
     <!-- Card bill on a credit card's page (Safe to spend sets it aside) -->
     <!-- Net worth: what you own minus what you owe, per currency -->
+    <!-- Opens the list of payments whose bank message named no account (#801) -->
+    <!-- Account menu: new messages from this bank with no account number no longer go to this account -->
 </resources>

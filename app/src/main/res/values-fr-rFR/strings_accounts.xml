@@ -129,6 +129,7 @@
     <string name="manage_accounts_empty_title">Aucun compte</string>
     <string name="manage_accounts_empty_description">Ajoutez votre premier compte bancaire pour commencer à suivre.</string>
     <string name="manage_accounts_section_bank">Comptes bancaires</string>
+    <!-- The sheet that picks an account for a new transaction -->
     <string name="manage_accounts_section_unlinked_cards">Cartes non liées</string>
     <string name="manage_accounts_section_credit_cards">Cartes de crédit</string>
     <!-- Bank loan accounts (home/car/personal loan), not the Lent/Borrowed Loans screen -->
@@ -280,4 +281,6 @@
     <string name="loan_detail_add">Ajouter</string>
     <!-- Card bill on a credit card's page (Safe to spend sets it aside) -->
     <!-- Net worth: what you own minus what you owe, per currency -->
+    <!-- Opens the list of payments whose bank message named no account (#801) -->
+    <!-- Account menu: new messages from this bank with no account number no longer go to this account -->
 </resources>

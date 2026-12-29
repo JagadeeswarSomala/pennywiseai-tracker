@@ -128,6 +128,7 @@
     <string name="manage_accounts_empty_title">Hakuna Akaunti</string>
     <string name="manage_accounts_empty_description">Ongeza akaunti yako ya kwanza ya benki ili uanze kufuatilia.</string>
     <string name="manage_accounts_section_bank">Akaunti za Benki</string>
+    <!-- The sheet that picks an account for a new transaction -->
     <string name="manage_accounts_section_unlinked_cards">Kadi Zisizounganishwa</string>
     <string name="manage_accounts_section_credit_cards">Kadi za Mkopo</string>
     <!-- Bank loan accounts (home/car/personal loan), not the Lent/Borrowed Loans screen -->
@@ -277,4 +278,6 @@
     <string name="loan_detail_add">Ongeza</string>
     <!-- Card bill on a credit card's page (Safe to spend sets it aside) -->
     <!-- Net worth: what you own minus what you owe, per currency -->
+    <!-- Opens the list of payments whose bank message named no account (#801) -->
+    <!-- Account menu: new messages from this bank with no account number no longer go to this account -->
 </resources>

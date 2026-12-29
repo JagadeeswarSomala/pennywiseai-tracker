@@ -150,6 +150,7 @@
     <string name="manage_accounts_empty_title">لا توجد حسابات</string>
     <string name="manage_accounts_empty_description">أضف حسابك البنكي الأول لبدء التعقب.</string>
     <string name="manage_accounts_section_bank">الحسابات البنكية</string>
+    <!-- The sheet that picks an account for a new transaction -->
     <string name="manage_accounts_section_unlinked_cards">البطاقات غير المرتبطة</string>
     <string name="manage_accounts_section_credit_cards">بطاقات الائتمان</string>
     <!-- Bank loan accounts (home/car/personal loan), not the Lent/Borrowed Loans screen -->
@@ -359,4 +360,6 @@
     <string name="net_worth_assets">الحسابات</string>
     <string name="net_worth_cards">البطاقات الائتمانية</string>
     <string name="net_worth_loans">القروض</string>
+    <!-- Opens the list of payments whose bank message named no account (#801) -->
+    <!-- Account menu: new messages from this bank with no account number no longer go to this account -->
 </resources>

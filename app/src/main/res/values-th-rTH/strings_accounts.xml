@@ -123,6 +123,7 @@
     <string name="manage_accounts_empty_title">ยังไม่มีบัญชี</string>
     <string name="manage_accounts_empty_description">เพิ่มบัญชีธนาคารแรกของคุณเพื่อเริ่มติดตาม</string>
     <string name="manage_accounts_section_bank">บัญชีธนาคาร</string>
+    <!-- The sheet that picks an account for a new transaction -->
     <string name="manage_accounts_section_unlinked_cards">บัตรที่ยังไม่ลิงก์</string>
     <string name="manage_accounts_section_credit_cards">บัตรเครดิต</string>
     <!-- Bank loan accounts (home/car/personal loan), not the Lent/Borrowed Loans screen -->
@@ -273,4 +274,6 @@
     <string name="loan_detail_add">เพิ่ม</string>
     <!-- Card bill on a credit card's page (Safe to spend sets it aside) -->
     <!-- Net worth: what you own minus what you owe, per currency -->
+    <!-- Opens the list of payments whose bank message named no account (#801) -->
+    <!-- Account menu: new messages from this bank with no account number no longer go to this account -->
 </resources>

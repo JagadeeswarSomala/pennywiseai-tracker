@@ -61,6 +61,10 @@
     <string name="txn_detail_action_confirm">Bestätigen</string>
     <string name="txn_detail_more_actions">Weitere Aktionen</string>
     <string name="txn_detail_menu_add_to_group">Zur Gruppe hinzufügen</string>
+    <!-- Undoes "Mark as transfer" on a payment paired with another one (#801) -->
+    <!-- Asked about a payment whose bank message named no account (#801) -->
+    <!-- %1$s is the bank's name -->
+    <!-- The transactions list's filter for payments with no account -->
     <string name="txn_detail_menu_duplicate">Duplizieren</string>
     <!-- Opens the transactions list for this merchant; %1$s is its name -->
     <!-- Opens the transactions list for this category; %1$s is its name -->
@@ -82,6 +86,9 @@
     <!-- Part of a loan-linked transaction that counts as the user's own income. %1$s = formatted amount -->
     <string name="txn_detail_receipt_full_screen">Beleg Vollbild</string>
     <string name="txn_detail_close">Schließen</string>
+    <!-- A bank debit that paid a credit card bill. Switch: whether budgets for all spending count it. -->
+    <!-- %1$s: the card, e.g. "ICICI Bank ••9006" -->
+    <!-- %1$s: the card, e.g. "ICICI Bank ••9006" -->
     <string name="txn_detail_exclude_analytics_title">Von der Analyse ausschließen</string>
     <string name="txn_detail_exclude_analytics_subtitle">Kept im Verlauf &amp; -Guthaben, ignoriert in Ausgabestatistiken</string>
     <plurals name="txn_detail_split_categories">
@@ -175,6 +182,7 @@
     <string name="txn_list_undo">Rückgängig</string>
     <string name="txn_list_selected_count">%1$d ausgewählt</string>
     <string name="txn_list_exit_selection">Auswahl beenden</string>
+    <!-- Menu item and title: pick transactions to edit together. -->
     <string name="txn_list_mark_as_transfer">Als Transfer markieren</string>
     <string name="txn_list_change_category">Kategorie ändern</string>
     <string name="txn_list_add_to_group">Zur Gruppe hinzufügen</string>

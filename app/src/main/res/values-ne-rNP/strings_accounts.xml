@@ -128,6 +128,7 @@
     <string name="manage_accounts_empty_title">कुनै खाता छैन</string>
     <string name="manage_accounts_empty_description">ट्र्याक गर्न सुरु गर्न आफ्नो पहिलो बैंक खाता थप्नुहोस्।</string>
     <string name="manage_accounts_section_bank">बैंक खाता</string>
+    <!-- The sheet that picks an account for a new transaction -->
     <string name="manage_accounts_section_unlinked_cards">असंबद्ध कार्डहरू</string>
     <string name="manage_accounts_section_credit_cards">क्रेडिट कार्ड</string>
     <!-- Bank loan accounts (home/car/personal loan), not the Lent/Borrowed Loans screen -->
@@ -279,4 +280,6 @@
     <string name="loan_detail_add">थप्नुहोस्</string>
     <!-- Card bill on a credit card's page (Safe to spend sets it aside) -->
     <!-- Net worth: what you own minus what you owe, per currency -->
+    <!-- Opens the list of payments whose bank message named no account (#801) -->
+    <!-- Account menu: new messages from this bank with no account number no longer go to this account -->
 </resources>
