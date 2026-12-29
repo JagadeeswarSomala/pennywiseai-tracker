@@ -405,28 +405,11 @@ class SettingsViewModel @Inject constructor(
     }
 
     private suspend fun checkModelFile() {
-        val modelFile = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), Constants.ModelDownload.MODEL_FILE_NAME)
-        Log.d("SettingsViewModel", "Checking model file at: ${modelFile.absolutePath}")
-        Log.d("SettingsViewModel", "Model file exists: ${modelFile.exists()}, size: ${modelFile.length()}, expected: ${Constants.ModelDownload.MODEL_SIZE_BYTES}")
-
-        // Drop an obviously-incomplete partial file before verifying.
-        // Allow 5% variance in file size as download sizes can vary slightly.
-        val minSize = (Constants.ModelDownload.MODEL_SIZE_BYTES * 0.95).toLong()
-        if (modelFile.exists() && modelFile.length() < minSize) {
-            Log.d("SettingsViewModel", "Partial model file found (${modelFile.length()} bytes), deleting")
-            modelFile.delete()
-        }
-
-        // Re-verify a present full-size file; a hash mismatch deletes it here. This MUST
-        // run before we set DownloadState so a rejected model is never reported COMPLETED.
         modelRepository.refreshModelState()
-
-        // Mirror the real post-verification outcome into the Settings download state, so
-        // a deleted (hash-invalid) model shows NOT_DOWNLOADED rather than a stale COMPLETED.
         if (modelRepository.isModelDownloaded()) {
             _downloadState.value = DownloadState.COMPLETED
-            _totalMB.value = modelFile.length() / BYTES_PER_MB
-            _downloadedMB.value = _totalMB.value
+            _totalMB.value = 0L
+            _downloadedMB.value = 0L
             _downloadProgress.value = 100
         } else {
             _downloadState.value = DownloadState.NOT_DOWNLOADED

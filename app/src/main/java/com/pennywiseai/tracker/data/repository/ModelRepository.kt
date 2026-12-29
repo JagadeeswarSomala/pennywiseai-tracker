@@ -11,7 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -32,10 +31,8 @@ class ModelRepository @Inject constructor(
     fun getModelFile(): File =
         File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), Constants.ModelDownload.MODEL_FILE_NAME)
 
-    fun isModelDownloaded(): Boolean =
-        _modelState.value == ModelState.READY || runCatching {
-            runBlocking(Dispatchers.IO) { localAiClient.getStatus() == AiStatus.AVAILABLE }
-        }.getOrDefault(false)
+    /** Non-blocking read of the last known AICore readiness state. Never call AICore IPC on the main thread. */
+    fun isModelDownloaded(): Boolean = _modelState.value == ModelState.READY
 
     suspend fun verifyModelIntegrity(): Boolean = withContext(Dispatchers.IO) {
         val ready = localAiClient.getStatus() == AiStatus.AVAILABLE
