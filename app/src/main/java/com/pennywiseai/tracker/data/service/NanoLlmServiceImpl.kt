@@ -10,10 +10,13 @@ import com.local.nanobridge.coreai.model.ChatRole
 import com.local.nanobridge.coreai.model.GenerationOptions
 import com.local.nanobridge.coreai.model.GenerationRequest
 import com.local.nanobridge.coreai.model.StreamEvent
+import com.pennywiseai.tracker.data.repository.CategoryRepository
+import com.pennywiseai.tracker.domain.category.CategoryTaxonomyResolver
 import com.pennywiseai.tracker.domain.service.LlmEvent
 import com.pennywiseai.tracker.domain.service.LlmService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
@@ -38,11 +41,13 @@ import javax.inject.Singleton
  * (`NanoBridge/core-ai`), replacing Qwen 2.5 / LiteRT-LM.
  *
  * When tools are enabled, Gemini Nano emits a compact JSON intent envelope at
- * temperature 0.0 instead of relying on fragile multi-parameter OpenAPI tool syntax.
+ * temperature 0.0 instead of relying on fragile multi-parameter OpenAPI tool syntax,
+ * and every category field is validated against the user's closed taxonomy.
  */
 @Singleton
 class NanoLlmServiceImpl @Inject constructor(
-    private val localAiClient: LocalAiClient
+    private val localAiClient: LocalAiClient,
+    private val categoryRepository: CategoryRepository
 ) : LlmService {
 
     private val lifecycle = Mutex()
@@ -130,7 +135,12 @@ class NanoLlmServiceImpl @Inject constructor(
                 is AiResult.Success -> {
                     val raw = result.data.text
                     Log.d(TAG, "Router raw output: $raw")
-                    val events = parseRouterOutput(raw)
+                    val visibleCategories = runCatching {
+                        categoryRepository.getVisibleCategories().first()
+                    }.getOrDefault(emptyList())
+                    val expenseCategories = visibleCategories.filter { !it.isIncome }.map { it.name }
+                    val incomeCategories = visibleCategories.filter { it.isIncome }.map { it.name }
+                    val events = parseRouterOutput(raw, expenseCategories, incomeCategories)
                     val assistantSummary = events.filterIsInstance<LlmEvent.Text>().joinToString("") { it.delta }
                     if (assistantSummary.isNotBlank()) {
                         lifecycle.withLock {
@@ -237,7 +247,11 @@ class NanoLlmServiceImpl @Inject constructor(
         """.trimIndent()
     }
 
-    private fun parseRouterOutput(raw: String): List<LlmEvent> {
+    private fun parseRouterOutput(
+        raw: String,
+        expenseCategories: List<String>,
+        incomeCategories: List<String>
+    ): List<LlmEvent> {
         val extracted = JsonExtractor.extractJson(raw)
         if (extracted == null) {
             return listOf(LlmEvent.Text(raw.trim()))
@@ -252,12 +266,57 @@ class NanoLlmServiceImpl @Inject constructor(
                 listOf(LlmEvent.Text(reply))
             } else {
                 val argsElement = root["arguments"] as? JsonObject ?: JsonObject(emptyMap())
-                val argsMap = jsonObjectToMap(argsElement)
-                listOf(LlmEvent.ToolCall(name = toolName, arguments = argsMap))
+                val rawArgsMap = jsonObjectToMap(argsElement)
+                val normalizedArgs = normalizeToolArguments(toolName, rawArgsMap, expenseCategories, incomeCategories)
+                listOf(LlmEvent.ToolCall(name = toolName, arguments = normalizedArgs))
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse router JSON, falling back to plain text: ${e.message}")
             listOf(LlmEvent.Text(raw.trim()))
+        }
+    }
+
+    private fun normalizeToolArguments(
+        toolName: String,
+        args: Map<String, Any?>,
+        expenseCategories: List<String>,
+        incomeCategories: List<String>
+    ): Map<String, Any?> {
+        val allCategories = (expenseCategories + incomeCategories).distinct()
+        if (allCategories.isEmpty()) return args
+
+        return when (toolName) {
+            PennyWiseTools.ADD_TRANSACTIONS -> {
+                val items = (args["items"] as? List<*>)?.map { item ->
+                    val map = (item as? Map<*, *>)?.entries?.associate { (k, v) -> k.toString() to v }?.toMutableMap()
+                        ?: return@map item
+                    val isIncome = map["type"]?.toString()?.equals("INCOME", ignoreCase = true) == true
+                    val allowed = if (isIncome && incomeCategories.isNotEmpty()) incomeCategories else expenseCategories.ifEmpty { allCategories }
+                    val fallback = if (isIncome) "Income" else "Others"
+                    map["category"] = CategoryTaxonomyResolver.resolveCategory(
+                        rawCategory = map["category"]?.toString(),
+                        allowedCategories = allowed,
+                        fallback = fallback
+                    )
+                    map
+                } ?: return args
+                args.toMutableMap().apply { put("items", items) }
+            }
+            PennyWiseTools.UPDATE_TRANSACTION -> {
+                val rawNew = args["newCategory"]?.toString()?.trim().orEmpty()
+                if (rawNew.isEmpty()) args
+                else args.toMutableMap().apply {
+                    put("newCategory", CategoryTaxonomyResolver.resolveCategory(rawNew, allCategories))
+                }
+            }
+            PennyWiseTools.QUERY_SPENDING, PennyWiseTools.COMPARE_SPENDING -> {
+                val rawCat = args["category"]?.toString()?.trim().orEmpty()
+                if (rawCat.isEmpty()) args
+                else args.toMutableMap().apply {
+                    put("category", CategoryTaxonomyResolver.resolveCategory(rawCat, allCategories, fallback = ""))
+                }
+            }
+            else -> args
         }
     }
 
