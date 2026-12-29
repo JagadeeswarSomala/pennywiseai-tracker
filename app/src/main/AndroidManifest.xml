@@ -96,6 +96,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+
+            <!-- "Share image to PennyWise": a GPay/PhonePe/Paytm screenshot or
+                 receipt photo opens Ask (Chat) with the image staged in the
+                 composer preview. Nothing is scanned or saved until Send. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
         </activity>
 
         <!-- Quick-add from other apps (docs/automation.md): Tasker, MacroDroid,

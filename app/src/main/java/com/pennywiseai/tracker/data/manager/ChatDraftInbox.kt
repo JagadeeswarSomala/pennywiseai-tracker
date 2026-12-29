@@ -19,7 +19,7 @@ import javax.inject.Singleton
 @Singleton
 class ChatDraftInbox @Inject constructor() {
     /** [id] tells two drafts of the same words apart. */
-    data class Draft(val text: String, val id: Long)
+    data class Draft(val text: String, val id: Long, val imageUri: android.net.Uri? = null)
 
     private val ids = AtomicLong()
     private val _draft = MutableStateFlow<Draft?>(null)
@@ -41,6 +41,10 @@ class ChatDraftInbox @Inject constructor() {
 
     fun put(text: String) {
         text.trim().takeIf { it.isNotEmpty() }?.let { _draft.value = Draft(it, ids.incrementAndGet()) }
+    }
+
+    fun putImage(imageUri: android.net.Uri, caption: String = "") {
+        _draft.value = Draft(text = caption.trim(), id = ids.incrementAndGet(), imageUri = imageUri)
     }
 
     /** Clears [taken] unless a newer draft replaced it meanwhile. */

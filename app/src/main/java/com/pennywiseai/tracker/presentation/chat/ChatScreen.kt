@@ -131,8 +131,11 @@ fun ChatScreen(
         val draft = chatDraft ?: return@LaunchedEffect
         if (!composerShown) return@LaunchedEffect
         voice.cancel()
-        // A message already typed stays: the question goes under it.
-        inputText = if (inputText.isBlank()) draft.text else inputText.trimEnd() + "\n" + draft.text
+        draft.imageUri?.let { viewModel.attachImage(it) }
+        if (draft.text.isNotBlank()) {
+            // A message already typed stays: the question goes under it.
+            inputText = if (inputText.isBlank()) draft.text else inputText.trimEnd() + "\n" + draft.text
+        }
         viewModel.takeChatDraft(draft)
     }
     // The mic stops with the screen; words already heard stay in the box.
