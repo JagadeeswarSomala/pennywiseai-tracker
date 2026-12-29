@@ -119,10 +119,24 @@ android {
                 "proguard-rules.pro"
             )
 
-            // Use release signing if a keystore is configured; otherwise fall back to
-            // the debug key so CI builds produce a directly installable, R8-shrunk APK.
+            // Use release signing if a keystore is configured; otherwise use the
+            // persistent CI keystore (DEBUG_KEYSTORE_PATH, same pattern as NanoBridge)
+            // so future APK builds update in-place without uninstalling.
+            val ciKeystorePath = System.getenv("DEBUG_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+            val ciSigning = ciKeystorePath?.let { path ->
+                val f = file(path)
+                if (f.exists()) {
+                    (signingConfigs.findByName("ciPersistent") ?: signingConfigs.create("ciPersistent")).apply {
+                        storeFile = f
+                        storePassword = System.getenv("DEBUG_KEYSTORE_PASSWORD") ?: "android"
+                        keyAlias = System.getenv("DEBUG_KEY_ALIAS") ?: "androiddebugkey"
+                        keyPassword = System.getenv("DEBUG_KEY_PASSWORD") ?: "android"
+                    }
+                } else null
+            }
             signingConfig = signingConfigs.findByName("release")
                 ?.takeIf { it.storeFile != null }
+                ?: ciSigning
                 ?: signingConfigs.getByName("debug")
 
             // Include debug symbols for native crashes

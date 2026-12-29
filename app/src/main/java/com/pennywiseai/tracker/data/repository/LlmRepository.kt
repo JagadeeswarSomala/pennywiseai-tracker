@@ -621,8 +621,6 @@ class LlmRepository @Inject constructor(
             }
         }
         PennyWiseTools.QUERY_SPENDING -> querySpending(call.arguments)
-        PennyWiseTools.TOP_DATES -> topDates(call.arguments)
-        PennyWiseTools.LIST_TRANSACTIONS -> listTransactions(call.arguments)
         PennyWiseTools.PLANNING_STATUS -> when (call.arguments["kind"]?.toString()?.trim()?.lowercase()?.removeSuffix("s")) {
             "budget", "limit" -> planningRepository.budgets().let { budgets ->
                 turnSubject = turnSubject?.copy(share = budgetShare(budgets))

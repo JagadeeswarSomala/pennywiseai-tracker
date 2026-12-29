@@ -6,6 +6,9 @@ package com.pennywiseai.tracker.data.service
  * Routed via Gemini Nano structured JSON extraction in [NanoLlmServiceImpl].
  */
 object PennyWiseTools {
+    const val QUERY_LEDGER = "query_ledger"
+    const val EXPLAIN_LAST = "explain_last"
+    const val PERSON_LEDGER = "person_ledger"
     const val COMPARE_SPENDING = "compare_spending"
     const val ADD_TRANSACTIONS = "add_transactions"
     const val QUERY_SPENDING = "query_spending"

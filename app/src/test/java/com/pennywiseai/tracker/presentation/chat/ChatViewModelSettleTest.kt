@@ -102,6 +102,8 @@ class ChatViewModelSettleTest {
         chatSuggestions = mockk(relaxed = true),
         appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
         chatDrafts = ChatDraftInbox(),
+        receiptAiExtractor = mockk(relaxed = true),
+        receiptManager = mockk(relaxed = true),
     )
 
     @Test
