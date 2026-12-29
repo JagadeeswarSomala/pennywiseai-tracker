@@ -6,7 +6,10 @@ import java.time.LocalDate
 
 /** Something the AI proposed doing to the user's data (#170). Applied only after the user confirms. */
 sealed class PendingChatAction {
-    data class Add(val rows: List<ReviewRow>) : PendingChatAction()
+    data class Add(
+        val rows: List<ReviewRow>,
+        val receiptPath: String? = null
+    ) : PendingChatAction()
     data class Delete(val transaction: TransactionEntity) : PendingChatAction()
     data class Update(
         val transaction: TransactionEntity,

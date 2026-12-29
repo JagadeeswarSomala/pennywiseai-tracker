@@ -128,7 +128,7 @@ class NanoLlmServiceImpl @Inject constructor(
                 systemInstruction = routerSystem,
                 options = GenerationOptions(
                     temperature = 0.0f,
-                    maxOutputTokens = 384
+                    maxOutputTokens = 256
                 )
             )
             val startNs = System.nanoTime()

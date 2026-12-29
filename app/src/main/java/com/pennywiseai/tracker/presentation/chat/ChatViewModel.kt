@@ -13,6 +13,7 @@ import com.pennywiseai.tracker.data.events.TransactionOrigin
 import com.pennywiseai.tracker.data.manager.ChatDraftInbox
 import com.pennywiseai.tracker.data.manager.ModelDownloader
 import com.pennywiseai.tracker.data.preferences.UserPreferencesRepository
+import com.pennywiseai.tracker.data.receipt.ReceiptManager
 import com.pennywiseai.tracker.data.repository.LlmRepository
 import com.pennywiseai.tracker.data.repository.ModelRepository
 import com.pennywiseai.tracker.data.repository.ModelState
@@ -57,12 +58,25 @@ class ChatViewModel @Inject constructor(
     @com.pennywiseai.tracker.core.ApplicationScope private val appScope: kotlinx.coroutines.CoroutineScope,
     private val chatDrafts: ChatDraftInbox,
     private val receiptAiExtractor: ReceiptAiExtractor,
+    private val receiptManager: ReceiptManager,
 ) : ViewModel() {
 
     /** A question asked from the quick add mic, for the message box. */
     val chatDraft: StateFlow<ChatDraftInbox.Draft?> = chatDrafts.draft
 
     fun takeChatDraft(draft: ChatDraftInbox.Draft) = chatDrafts.take(draft)
+
+    // Staged receipt/screenshot waiting for the user to add an optional note and tap Send.
+    private val _pendingImageUri = MutableStateFlow<Uri?>(null)
+    val pendingImageUri: StateFlow<Uri?> = _pendingImageUri.asStateFlow()
+
+    fun attachImage(uri: Uri) {
+        _pendingImageUri.value = uri
+    }
+
+    fun clearPendingImage() {
+        _pendingImageUri.value = null
+    }
 
     val downloadProgress: StateFlow<Int> = modelDownloader.progress
         .map { (it.downloadedBytes * 100 / it.totalBytes.coerceAtLeast(1)).toInt() }
@@ -345,6 +359,12 @@ class ChatViewModel @Inject constructor(
     private var sendJob: kotlinx.coroutines.Job? = null
 
     fun sendMessage(message: String) {
+        val stagedImage = _pendingImageUri.value
+        if (stagedImage != null) {
+            _pendingImageUri.value = null
+            sendImage(stagedImage, message.trim())
+            return
+        }
         // A write in flight must finish first: its outcome is what the model hears next.
         if (message.isBlank() || _uiState.value.isLoading || _isConfirming.value) return
         // A new message supersedes any card still waiting from the last one.
@@ -365,6 +385,7 @@ class ChatViewModel @Inject constructor(
                 // The reply comes whole, once its tool calls are resolved: until then, the typing dots.
                 llmRepository.sendMessageStream(message)
                     .catch { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
                         val errorMessage = sendErrorText(error, R.string.chat_error_generate_failed)
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
@@ -379,15 +400,13 @@ class ChatViewModel @Inject constructor(
                         _currentResponse.value += partialResponse
                     }
                 android.util.Log.i(LlmRepository.TIMING, "reply=${(System.nanoTime() - tap) / 1_000_000}ms")
-
-                _uiState.value = _uiState.value.copy(isLoading = false)
-                _currentResponse.value = ""
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val errorMessage = sendErrorText(e, R.string.chat_error_send_failed)
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = errorMessage
-                )
+                _uiState.value = _uiState.value.copy(error = errorMessage)
+            } finally {
+                _uiState.value = _uiState.value.copy(isLoading = false)
                 _currentResponse.value = ""
             }
         }
@@ -409,22 +428,23 @@ class ChatViewModel @Inject constructor(
             )
             _currentResponse.value = ""
             try {
+                val receiptPath = runCatching { receiptManager.saveReceipt(imageUri) }.getOrNull()
                 val extracted = receiptAiExtractor.extractTransactions(imageUri, note)
                     .getOrElse { throw it }
                 llmRepository.proposeExtractedAdds(
                     items = extracted.items,
                     sourceText = extracted.sourceText,
-                    userNote = note
+                    userNote = note,
+                    receiptPath = receiptPath
                 )
-                _uiState.value = _uiState.value.copy(isLoading = false)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    isLoading = false,
                     error = sendErrorText(e, R.string.chat_error_generate_failed)
                 )
             } finally {
+                _uiState.value = _uiState.value.copy(isLoading = false)
                 _currentResponse.value = ""
             }
         }
@@ -459,6 +479,9 @@ class ChatViewModel @Inject constructor(
         if (!_uiState.value.isLoading) return
         // A card already on screen stays: it writes nothing until the user confirms it.
         sendJob?.cancel()
+        sendJob = null
+        _uiState.value = _uiState.value.copy(isLoading = false)
+        _currentResponse.value = ""
     }
 
     fun clearChat() {

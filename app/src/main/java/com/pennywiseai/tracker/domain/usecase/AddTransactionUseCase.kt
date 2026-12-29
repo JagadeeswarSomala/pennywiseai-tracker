@@ -170,7 +170,10 @@ class AddTransactionUseCase @Inject constructor(
      * The rows of a chat review card, all or none: a failure rolls every row back, so trying
      * again can't repeat one. A row the database refuses fails the lot rather than vanishing.
      */
-    suspend fun executeAll(drafts: List<TransactionDraft>) = database.withTransaction {
+    suspend fun executeAll(
+        drafts: List<TransactionDraft>,
+        receiptPath: String? = null
+    ) = database.withTransaction {
         val time = LocalTime.now()
         drafts.forEachIndexed { index, draft ->
             val id = insert(
@@ -183,7 +186,8 @@ class AddTransactionUseCase @Inject constructor(
                 notes = "Added from chat: \"${draft.sourceText}\"",
                 bankName = draft.bankName,
                 accountLast4 = draft.accountLast4,
-                currency = draft.currency
+                currency = draft.currency,
+                receiptPath = receiptPath
             )
             check(id != -1L) { "A transaction with the same details already exists" }
         }

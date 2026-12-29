@@ -490,7 +490,11 @@ class LlmRepository @Inject constructor(
     private fun addCall(items: List<Map<String, Any?>>) = LlmEvent.ToolCall(PennyWiseTools.ADD_TRANSACTIONS, mapOf("items" to items))
 
     /** Turns the items of a turn into one review card, and returns the line that introduces it. */
-    private suspend fun proposeAdds(items: List<Map<String, Any?>>, userMessage: String): String {
+    private suspend fun proposeAdds(
+        items: List<Map<String, Any?>>,
+        userMessage: String,
+        receiptPath: String? = null
+    ): String {
         val drafts = TransactionDraft.fromToolCalls(
             calls = items,
             sourceText = userMessage,
@@ -505,7 +509,7 @@ class LlmRepository @Inject constructor(
         )
         if (drafts.isEmpty()) return context.getString(R.string.chat_reply_amount_unclear)
         val rows = TransactionDraft.reviewRows(drafts)
-        _pendingAction.value = PendingChatAction.Add(rows)
+        _pendingAction.value = PendingChatAction.Add(rows, receiptPath = receiptPath)
         return buildList {
             val only = rows.singleOrNull()?.draft
             add(
@@ -528,11 +532,12 @@ class LlmRepository @Inject constructor(
     suspend fun proposeExtractedAdds(
         items: List<Map<String, Any?>>,
         sourceText: String,
-        userNote: String
+        userNote: String,
+        receiptPath: String? = null
     ): String {
         val label = if (userNote.isBlank()) "Scanned receipt / screenshot" else "Scanned receipt: $userNote"
         chatDao.insertMessage(ChatMessage(message = label, isUser = true))
-        val reply = proposeAdds(items, sourceText.ifBlank { userNote })
+        val reply = proposeAdds(items, sourceText.ifBlank { userNote }, receiptPath = receiptPath)
         val replyMsg = ChatMessage(id = QUICK_ID + UUID.randomUUID(), message = reply, isUser = false)
         _lastReply.value = ReplySubject(
             messageId = replyMsg.id,

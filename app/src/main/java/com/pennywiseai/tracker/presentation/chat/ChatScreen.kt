@@ -97,6 +97,7 @@ fun ChatScreen(
     onOpenLink: (ReplyLink) -> Unit = {}
 ) {
     val messages by viewModel.messages.collectAsStateWithLifecycle()
+    val pendingImageUri by viewModel.pendingImageUri.collectAsStateWithLifecycle()
     val modelState by viewModel.modelState.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val currentResponse by viewModel.currentResponse.collectAsStateWithLifecycle()
@@ -531,9 +532,49 @@ fun ChatScreen(
                                     contract = ActivityResultContracts.PickVisualMedia()
                                 ) { uri ->
                                     if (uri != null) {
-                                        following = true
-                                        viewModel.sendImage(uri, inputText.trim())
-                                        inputText = ""
+                                        viewModel.attachImage(uri)
+                                        focusRequester.requestFocus()
+                                    }
+                                }
+                                pendingImageUri?.let { uri ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = Spacing.xs),
+                                        shape = MaterialTheme.shapes.large,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(Spacing.xs),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                                        ) {
+                                            coil3.compose.AsyncImage(
+                                                model = uri,
+                                                contentDescription = "Attached screenshot preview",
+                                                modifier = Modifier
+                                                    .size(Dimensions.Component.minTouchTarget)
+                                                    .clip(MaterialTheme.shapes.small)
+                                            )
+                                            Text(
+                                                text = "Image attached — add a note or tap Send",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            IconButton(
+                                                onClick = viewModel::clearPendingImage,
+                                                shapes = IconButtonDefaults.shapes()
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Remove attached image"
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 ChatComposer(
@@ -541,7 +582,7 @@ fun ChatScreen(
                                     onTextChange = { inputText = it },
                                     // Words land here as they're heard; editable once the mic stops.
                                     readOnly = voice.active,
-                                    canSend = inputText.isNotBlank() && !uiState.isLoading && !isConfirming && !voice.active,
+                                    canSend = (inputText.isNotBlank() || pendingImageUri != null) && !uiState.isLoading && !isConfirming && !voice.active,
                                     isSending = uiState.isLoading,
                                     onStop = viewModel::stopReply,
                                     onSend = {
