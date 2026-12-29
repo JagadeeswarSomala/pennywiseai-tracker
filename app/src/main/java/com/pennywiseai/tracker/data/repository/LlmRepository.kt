@@ -394,25 +394,12 @@ class LlmRepository @Inject constructor(
      */
     private suspend fun ensureConversation(incoming: String, shrink: Boolean = false) = conversationLock.withLock {
         if (!llmService.isInitialized()) {
-            val modelFile = modelRepository.getModelFile()
-            if (!modelFile.exists()) {
-                throw Exception("Model not downloaded. Please download from Settings.")
-            }
-
             val t0 = System.nanoTime()
-            // Integrity gate: never load a model whose bytes don't match the
-            // pinned hash (guards against an in-place-swapped or corrupted file).
-            if (!modelRepository.verifyModelIntegrity()) {
-                modelRepository.deleteModel()
-                throw Exception(INTEGRITY_FAILED)
-            }
-            val t1 = System.nanoTime()
-
-            val initResult = llmService.initialize(modelFile.absolutePath)
+            val initResult = llmService.initialize("")
             if (initResult.isFailure) {
-                throw initResult.exceptionOrNull() ?: Exception("Failed to initialize LLM")
+                throw initResult.exceptionOrNull() ?: Exception("Failed to initialize Gemini Nano (AICore)")
             }
-            Log.i(TIMING, "hash=${ms(t0, t1)}ms engine=${ms(t1)}ms")
+            Log.i(TIMING, "nano_init=${ms(t0)}ms")
         }
 
         var outgrown = shrink

@@ -333,12 +333,12 @@ dependencies {
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.glance.material3)
 
-    // LiteRT-LM >= 0.14 calls SendChannel.close$default as an interface static; only
-    // coroutines >= 1.11.0 provides it (see the litertlm note in libs.versions.toml, #599).
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
-    // LiteRT-LM for on-device LLM inference
-    implementation(libs.litertlm.android)
+    // On-device Gemini Nano via AICore (replaces Qwen 2.5 / LiteRT-LM)
+    implementation(project(":core-ai"))
+    // Previously transitive via litertlm; used by WorkManager ListenableFuture calls
+    implementation("com.google.guava:guava:33.3.1-android")
 
     // Google Play In-App Updates (only for standard flavor)
     "standardImplementation"(libs.app.update)
