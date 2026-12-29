@@ -616,6 +616,8 @@ class LlmRepository @Inject constructor(
             }
         }
         PennyWiseTools.QUERY_SPENDING -> querySpending(call.arguments)
+        PennyWiseTools.TOP_DATES -> topDates(call.arguments)
+        PennyWiseTools.LIST_TRANSACTIONS -> listTransactions(call.arguments)
         PennyWiseTools.PLANNING_STATUS -> when (call.arguments["kind"]?.toString()?.trim()?.lowercase()?.removeSuffix("s")) {
             "budget", "limit" -> planningRepository.budgets().let { budgets ->
                 turnSubject = turnSubject?.copy(share = budgetShare(budgets))
@@ -686,6 +688,112 @@ class LlmRepository @Inject constructor(
             if (bills.upcoming.isNotEmpty()) add(context.getString(R.string.chat_reply_bills_due, through))
             bills.upcoming.forEach { add(line(it)) }
         }.joinToString("\n")
+    }
+
+    private suspend fun topDates(args: Map<String, Any?>): String {
+        val window = when (val dates = datesAsked(args)) {
+            is SpendingQuery.Dates.Invalid -> return datesProblem(dates)
+            is SpendingQuery.Dates.Of -> dates.window
+            SpendingQuery.Dates.Home -> {
+                val now = today()
+                SpendingComparison.Window(now.withDayOfMonth(1).atStartOfDay(), now.atTime(LocalTime.MAX))
+            }
+        }
+        val category = (args["category"] as? String)?.trim()?.takeUnless { it.isEmpty() || SpendingComparison.meansAllSpending(it) }
+        val merchant = (args["merchant"] as? String)?.trim()?.takeUnless { it.isEmpty() || SpendingComparison.meansAllSpending(it) }
+        val limit = (args["limit"] as? Number)?.toInt()?.coerceIn(1, 20) ?: 5
+        val rows = transactionRepository.getTransactionsBetweenDatesList(
+            window.start,
+            window.end
+        ).filter { tx ->
+            !tx.isDeleted &&
+                (tx.transactionType == TransactionType.EXPENSE || tx.transactionType == TransactionType.CREDIT) &&
+                (category == null || tx.category.equals(category, ignoreCase = true)) &&
+                (merchant == null || tx.merchantName.contains(merchant, ignoreCase = true))
+        }
+        if (rows.isEmpty()) return "No matching expenses found for ${window.start.toLocalDate().format(DAY_MONTH)}–${window.end.toLocalDate().format(DAY_MONTH)}."
+
+        val byDate = rows.groupBy { it.dateTime.toLocalDate() }
+            .map { (date, list) ->
+                val totals = list.groupBy { it.currency }.mapValues { (_, txs) ->
+                    txs.fold(BigDecimal.ZERO) { acc, t -> acc + t.amount }
+                }
+                val primary = totals.values.fold(BigDecimal.ZERO) { acc, v -> acc + v }
+                Triple(date, totals, list.size to primary)
+            }
+            .sortedByDescending { it.third.second }
+            .take(limit)
+
+        val scopeDesc = buildString {
+            if (category != null) append(" in $category")
+            if (merchant != null) append(" · $merchant")
+            append(" (${window.start.toLocalDate().format(DAY_MONTH)}–${window.end.toLocalDate().format(DAY_MONTH)})")
+        }
+        val header = "Top ${byDate.size} spending dates$scopeDesc:"
+        val lines = byDate.mapIndexed { idx, (date, totals, countPair) ->
+            "${idx + 1}. ${date.format(DAY_MONTH)} ${date.year}: ${amounts(totals)} (${countPair.first} txn${if (countPair.first == 1) "" else "s"})"
+        }
+        return (listOf(header) + lines).joinToString("\n")
+    }
+
+    private suspend fun listTransactions(args: Map<String, Any?>): String {
+        val window = when (val dates = datesAsked(args)) {
+            is SpendingQuery.Dates.Invalid -> return datesProblem(dates)
+            is SpendingQuery.Dates.Of -> dates.window
+            SpendingQuery.Dates.Home -> {
+                val now = today()
+                SpendingComparison.Window(now.withDayOfYear(1).atStartOfDay(), now.atTime(LocalTime.MAX))
+            }
+        }
+        val category = (args["category"] as? String)?.trim()?.takeUnless { it.isEmpty() || SpendingComparison.meansAllSpending(it) }
+        val merchant = (args["merchant"] as? String)?.trim()?.takeUnless { it.isEmpty() || SpendingComparison.meansAllSpending(it) }
+        val minAmount = (args["minAmount"] as? Number)?.toDouble()?.takeIf { it > 0.0 }?.toBigDecimal()
+        val maxAmount = (args["maxAmount"] as? Number)?.toDouble()?.takeIf { it > 0.0 }?.toBigDecimal()
+        val typeStr = (args["type"] as? String)?.trim()?.uppercase().orEmpty()
+        val limit = (args["limit"] as? Number)?.toInt()?.coerceIn(1, 30) ?: 15
+
+        val matches = transactionRepository.getTransactionsBetweenDatesList(
+            window.start,
+            window.end
+        ).filter { tx ->
+            if (tx.isDeleted) return@filter false
+            val typeOk = when (typeStr) {
+                "INCOME" -> tx.transactionType == TransactionType.INCOME
+                "EXPENSE" -> tx.transactionType == TransactionType.EXPENSE || tx.transactionType == TransactionType.CREDIT
+                else -> tx.transactionType == TransactionType.EXPENSE || tx.transactionType == TransactionType.CREDIT || tx.transactionType == TransactionType.INCOME
+            }
+            typeOk &&
+                (category == null || tx.category.equals(category, ignoreCase = true)) &&
+                (merchant == null || tx.merchantName.contains(merchant, ignoreCase = true)) &&
+                (minAmount == null || tx.amount >= minAmount) &&
+                (maxAmount == null || tx.amount <= maxAmount)
+        }
+
+        if (matches.isEmpty()) {
+            val minDesc = minAmount?.let { " >= ${CurrencyFormatter.formatCurrency(it, userPreferencesRepository.baseCurrency.first())}" }.orEmpty()
+            return "No matching transactions$minDesc found (${window.start.toLocalDate().format(DAY_MONTH)}–${window.end.toLocalDate().format(DAY_MONTH)})."
+        }
+
+        val sorted = if (minAmount != null || maxAmount != null) {
+            matches.sortedByDescending { it.amount }
+        } else {
+            matches.sortedByDescending { it.dateTime }
+        }
+        val shown = sorted.take(limit)
+        val header = buildString {
+            append("Transactions (${matches.size} match${if (matches.size == 1) "" else "es"}")
+            if (category != null) append(" · $category")
+            if (minAmount != null) append(" · >= ${minAmount.stripTrailingZeros().toPlainString()}")
+            if (maxAmount != null) append(" · <= ${maxAmount.stripTrailingZeros().toPlainString()}")
+            append(" · ${window.start.toLocalDate().format(DAY_MONTH)}–${window.end.toLocalDate().format(DAY_MONTH)}):")
+        }
+        val lines = shown.map { tx ->
+            val dateStr = tx.dateTime.toLocalDate().format(DAY_MONTH)
+            val amtStr = CurrencyFormatter.formatCurrency(tx.amount, tx.currency)
+            "• $dateStr · ${tx.merchantName} · $amtStr (${tx.category})"
+        }
+        val footer = if (matches.size > shown.size) "\n…and ${matches.size - shown.size} more." else ""
+        return (listOf(header) + lines).joinToString("\n") + footer
     }
 
     /**
@@ -1242,7 +1350,12 @@ class LlmRepository @Inject constructor(
         private val DAY_MONTH get() = java.time.format.DateTimeFormatter.ofPattern("d MMM")
         private val DAY_MONTH_YEAR get() = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")
         // Answered with the app's figures alone.
-        private val LOOKUPS = setOf(PennyWiseTools.QUERY_SPENDING, PennyWiseTools.PLANNING_STATUS)
+        private val LOOKUPS = setOf(
+            PennyWiseTools.QUERY_SPENDING,
+            PennyWiseTools.TOP_DATES,
+            PennyWiseTools.LIST_TRANSACTIONS,
+            PennyWiseTools.PLANNING_STATUS
+        )
         private val CARD_TOOLS = setOf(PennyWiseTools.ADD_TRANSACTIONS, PennyWiseTools.DELETE_TRANSACTION, PennyWiseTools.UPDATE_TRANSACTION)
         private const val TOOL_CALL_TAG = "<tool_call>"
         // Matched by ChatViewModel.sendErrorText: these exception messages are never shown.

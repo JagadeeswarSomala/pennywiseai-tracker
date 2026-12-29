@@ -604,24 +604,34 @@ private fun chatListPadding() = PaddingValues(
     bottom = Spacing.md
 )
 
-/** The header's overflow: Clear Chat, confirmed first. It's only there while there's something to clear. */
+/** The header's overflow: AI Debug Log (copyable behind-the-scenes trace) and Clear Chat. */
 @Composable
 private fun ClearChatAction(visible: Boolean, onClear: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     var confirming by rememberSaveable { mutableStateOf(false) }
-    AnimatedVisibility(visible = visible, enter = pwFadeIn(), exit = pwFadeOut()) {
-        Box {
-            IconButton(onClick = { menuOpen = true }, shapes = IconButtonDefaults.shapes()) {
-                Icon(
-                    Icons.Default.MoreVert,
-                    contentDescription = stringResource(R.string.txn_detail_more_actions)
-                )
-            }
-            DropdownMenu(
-                expanded = menuOpen,
-                onDismissRequest = { menuOpen = false },
-                shape = MaterialTheme.shapes.large
-            ) {
+    var showLogs by rememberSaveable { mutableStateOf(false) }
+    val clipboard = LocalContext.current.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    Box {
+        IconButton(onClick = { menuOpen = true }, shapes = IconButtonDefaults.shapes()) {
+            Icon(
+                Icons.Default.MoreVert,
+                contentDescription = stringResource(R.string.txn_detail_more_actions)
+            )
+        }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            shape = MaterialTheme.shapes.large
+        ) {
+            DropdownMenuItem(
+                text = { Text("AI Debug Log") },
+                leadingIcon = { Icon(Icons.Default.BugReport, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    showLogs = true
+                }
+            )
+            if (visible) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.chat_clear_chat)) },
                     leadingIcon = { Icon(Icons.Default.DeleteSweep, contentDescription = null) },
@@ -632,6 +642,55 @@ private fun ClearChatAction(visible: Boolean, onClear: () -> Unit) {
                 )
             }
         }
+    }
+    if (showLogs) {
+        var logText by remember { mutableStateOf(com.pennywiseai.tracker.data.service.ChatDebugLog.dump()) }
+        var copied by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showLogs = false },
+            title = { Text("AI Debug Log") },
+            text = {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = androidx.compose.ui.unit.Dp(360f))
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = logText,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                            )
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PennyWise AI Log", logText))
+                        copied = true
+                    },
+                    shapes = ButtonDefaults.shapes()
+                ) { Text(if (copied) "Copied" else "Copy") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            com.pennywiseai.tracker.data.service.ChatDebugLog.clear()
+                            logText = com.pennywiseai.tracker.data.service.ChatDebugLog.dump()
+                            copied = false
+                        },
+                        shapes = ButtonDefaults.shapes()
+                    ) { Text("Clear") }
+                    TextButton(onClick = { showLogs = false }, shapes = ButtonDefaults.shapes()) {
+                        Text("Close")
+                    }
+                }
+            }
+        )
     }
     if (confirming) {
         AlertDialog(

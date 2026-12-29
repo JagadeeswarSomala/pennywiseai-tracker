@@ -131,16 +131,24 @@ class NanoLlmServiceImpl @Inject constructor(
                     maxOutputTokens = 384
                 )
             )
+            val startNs = System.nanoTime()
             when (val result = localAiClient.generate(request)) {
                 is AiResult.Success -> {
+                    val latencyMs = (System.nanoTime() - startNs) / 1_000_000
                     val raw = result.data.text
-                    Log.d(TAG, "Router raw output: $raw")
+                    Log.d(TAG, "Router raw output (${latencyMs}ms): $raw")
                     val visibleCategories = runCatching {
                         categoryRepository.getVisibleCategories().first()
                     }.getOrDefault(emptyList())
                     val expenseCategories = visibleCategories.filter { !it.isIncome }.map { it.name }
                     val incomeCategories = visibleCategories.filter { it.isIncome }.map { it.name }
-                    val events = parseRouterOutput(raw, expenseCategories, incomeCategories)
+                    val events = parseRouterOutput(
+                        raw = raw,
+                        userMessage = message,
+                        latencyMs = latencyMs,
+                        expenseCategories = expenseCategories,
+                        incomeCategories = incomeCategories
+                    )
                     val assistantSummary = events.filterIsInstance<LlmEvent.Text>().joinToString("") { it.delta }
                     if (assistantSummary.isNotBlank()) {
                         lifecycle.withLock {
@@ -150,6 +158,13 @@ class NanoLlmServiceImpl @Inject constructor(
                     events.forEach { emit(it) }
                 }
                 is AiResult.Failure -> {
+                    val latencyMs = (System.nanoTime() - startNs) / 1_000_000
+                    ChatDebugLog.record(
+                        stage = "ROUTER_FAILURE",
+                        userMessage = message,
+                        latencyMs = latencyMs,
+                        note = "${result.error.code}: ${result.error.message}"
+                    )
                     throw IllegalStateException(result.error.message)
                 }
             }
@@ -221,25 +236,28 @@ class NanoLlmServiceImpl @Inject constructor(
         return """
             You are PennyWise's intent router. Respond ONLY with a single valid JSON object (no markdown, no explanation).
             Today's year is $currentYear.
+            CRITICAL: Do NOT carry over category or merchant from previous turns unless the user explicitly mentions it in this latest message (e.g., "in others", "for food", "those").
 
             Choose the best tool for the user's latest message:
-            1. Spending lookup ("how much did I spend", "top expenses this year", "explain my expenses", "top categories"):
+            1. Spending summary or top categories/merchants ("how much did I spend", "top spends in $currentYear", "top categories"):
                {"tool":"${PennyWiseTools.QUERY_SPENDING}","arguments":{"period":"this_month|last_month|this_week|last_week|today|yesterday|YYYY-MM|YYYY","from":"","to":"","category":"","merchant":"","groupBy":"none|category|merchant|account"}}
-               - For "this year", "expenses in $currentYear", or "explain my expenses" with no date, use period="$currentYear" and groupBy="category".
-               - For "top categories" or "biggest categories", use groupBy="category".
-               - For "top merchants", use groupBy="merchant".
+               - For "this year" or "$currentYear" with no specific category, use period="$currentYear", category="", groupBy="category".
                - For a single total like "spending this month", use groupBy="none".
-            2. Spending comparison ("compare with last month", "vs last week"):
+            2. Highest spending dates/days ("on which dates I spent highest", "top 5 days", "biggest spending days"):
+               {"tool":"${PennyWiseTools.TOP_DATES}","arguments":{"period":"this_month|last_month|YYYY-MM|YYYY","from":"","to":"","category":"","merchant":"","limit":5}}
+            3. Individual transaction list / amount filter ("give transaction list >= 50000", "show expenses over 10000", "list transactions in Others"):
+               {"tool":"${PennyWiseTools.LIST_TRANSACTIONS}","arguments":{"period":"this_month|last_month|YYYY-MM|YYYY","from":"","to":"","category":"","merchant":"","minAmount":0,"maxAmount":0,"type":"EXPENSE|INCOME|ALL","limit":15}}
+            4. Spending comparison ("compare with last month", "vs last week"):
                {"tool":"${PennyWiseTools.COMPARE_SPENDING}","arguments":{"period":"month|week","category":""}}
-            3. Budgets or bills ("budget left", "bills due", "upcoming bills"):
+            5. Budgets or bills ("budget left", "bills due", "upcoming bills"):
                {"tool":"${PennyWiseTools.PLANNING_STATUS}","arguments":{"kind":"budget|bills"}}
-            4. Record transactions ("paid 450 for lunch at Haldiram's", "received 5000 refund"):
+            6. Record transactions ("paid 450 for lunch at Haldiram's", "received 5000 refund"):
                {"tool":"${PennyWiseTools.ADD_TRANSACTIONS}","arguments":{"items":[{"amount":0,"merchant":"","category":"","type":"EXPENSE|INCOME","account":"","currency":"","days_ago":0}]}}
-            5. Update an existing transaction ("change uber yesterday to Transportation"):
+            7. Update an existing transaction ("change uber yesterday to Transportation"):
                {"tool":"${PennyWiseTools.UPDATE_TRANSACTION}","arguments":{"merchant":"","amount":0,"daysAgo":-1,"newCategory":"","newMerchant":""}}
-            6. Delete an existing transaction ("delete the starbucks coffee from yesterday"):
+            8. Delete an existing transaction ("delete the starbucks coffee from yesterday"):
                {"tool":"${PennyWiseTools.DELETE_TRANSACTION}","arguments":{"merchant":"","amount":0,"daysAgo":-1}}
-            7. Only for greetings or questions unrelated to finance/data:
+            9. Only for greetings or general chat unrelated to ledger data:
                {"tool":"none","reply":"short friendly answer"}
 
             Context from the user's ledger (use ONLY exact known category names):
@@ -249,11 +267,19 @@ class NanoLlmServiceImpl @Inject constructor(
 
     private fun parseRouterOutput(
         raw: String,
+        userMessage: String,
+        latencyMs: Long,
         expenseCategories: List<String>,
         incomeCategories: List<String>
     ): List<LlmEvent> {
         val extracted = JsonExtractor.extractJson(raw)
         if (extracted == null) {
+            ChatDebugLog.record(
+                stage = "ROUTER_TEXT_NO_JSON",
+                userMessage = userMessage,
+                latencyMs = latencyMs,
+                rawOutput = raw
+            )
             return listOf(LlmEvent.Text(raw.trim()))
         }
         return try {
@@ -263,15 +289,38 @@ class NanoLlmServiceImpl @Inject constructor(
                 val reply = (root["reply"] as? JsonPrimitive)?.contentOrNull
                     ?: (root["text"] as? JsonPrimitive)?.contentOrNull
                     ?: raw.trim()
+                ChatDebugLog.record(
+                    stage = "ROUTER_CHAT",
+                    userMessage = userMessage,
+                    latencyMs = latencyMs,
+                    rawOutput = raw,
+                    parsedTool = "none"
+                )
                 listOf(LlmEvent.Text(reply))
             } else {
                 val argsElement = root["arguments"] as? JsonObject ?: JsonObject(emptyMap())
                 val rawArgsMap = jsonObjectToMap(argsElement)
                 val normalizedArgs = normalizeToolArguments(toolName, rawArgsMap, expenseCategories, incomeCategories)
+                ChatDebugLog.record(
+                    stage = "ROUTER_TOOL",
+                    userMessage = userMessage,
+                    latencyMs = latencyMs,
+                    rawOutput = raw,
+                    parsedTool = toolName,
+                    rawArgs = rawArgsMap,
+                    normalizedArgs = normalizedArgs
+                )
                 listOf(LlmEvent.ToolCall(name = toolName, arguments = normalizedArgs))
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse router JSON, falling back to plain text: ${e.message}")
+            ChatDebugLog.record(
+                stage = "ROUTER_PARSE_ERROR",
+                userMessage = userMessage,
+                latencyMs = latencyMs,
+                rawOutput = raw,
+                note = e.message
+            )
             listOf(LlmEvent.Text(raw.trim()))
         }
     }
@@ -309,7 +358,10 @@ class NanoLlmServiceImpl @Inject constructor(
                     put("newCategory", CategoryTaxonomyResolver.resolveCategory(rawNew, allCategories))
                 }
             }
-            PennyWiseTools.QUERY_SPENDING, PennyWiseTools.COMPARE_SPENDING -> {
+            PennyWiseTools.QUERY_SPENDING,
+            PennyWiseTools.COMPARE_SPENDING,
+            PennyWiseTools.TOP_DATES,
+            PennyWiseTools.LIST_TRANSACTIONS -> {
                 val rawCat = args["category"]?.toString()?.trim().orEmpty()
                 if (rawCat.isEmpty()) args
                 else args.toMutableMap().apply {
@@ -338,6 +390,6 @@ class NanoLlmServiceImpl @Inject constructor(
 
     private companion object {
         const val TAG = "NanoLlmService"
-        const val MAX_ROUTER_MESSAGES = 6
+        const val MAX_ROUTER_MESSAGES = 4
     }
 }
