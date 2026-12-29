@@ -1,5 +1,8 @@
 package com.pennywiseai.tracker.presentation.chat
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -524,6 +527,15 @@ fun ChatScreen(
                                         leading = { if (voice.available) VoiceLanguageChip(voice) }
                                     )
                                 }
+                                val imagePicker = rememberLauncherForActivityResult(
+                                    contract = ActivityResultContracts.PickVisualMedia()
+                                ) { uri ->
+                                    if (uri != null) {
+                                        following = true
+                                        viewModel.sendImage(uri, inputText.trim())
+                                        inputText = ""
+                                    }
+                                }
                                 ChatComposer(
                                     text = inputText,
                                     onTextChange = { inputText = it },
@@ -540,6 +552,22 @@ fun ChatScreen(
                                         focusRequester.requestFocus()
                                     },
                                     focusRequester = focusRequester,
+                                    leading = {
+                                        IconButton(
+                                            onClick = {
+                                                imagePicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            enabled = !uiState.isLoading && !isConfirming && !voice.active,
+                                            shapes = IconButtonDefaults.shapes()
+                                        ) {
+                                            Icon(
+                                                Icons.Default.AddPhotoAlternate,
+                                                contentDescription = "Scan receipt or payment screenshot"
+                                            )
+                                        }
+                                    },
                                     trailing = if (voice.available) {
                                         {
                                             VoiceMicButton(
@@ -849,6 +877,7 @@ private fun ChatComposer(
     onStop: () -> Unit,
     onSend: () -> Unit,
     focusRequester: FocusRequester,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier
 ) {
@@ -873,6 +902,7 @@ private fun ChatComposer(
                     .focusRequester(focusRequester),
                 placeholder = { Text(stringResource(R.string.chat_input_placeholder)) },
                 readOnly = readOnly,
+                leadingIcon = leading,
                 trailingIcon = trailing,
                 interactionSource = interactionSource,
                 lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3),

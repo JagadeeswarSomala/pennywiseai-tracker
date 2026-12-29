@@ -522,6 +522,28 @@ class LlmRepository @Inject constructor(
     }
 
     /**
+     * Records an image-scan request in chat and shows the standard [PendingChatAction.Add]
+     * review card for transactions extracted by [ReceiptAiExtractor].
+     */
+    suspend fun proposeExtractedAdds(
+        items: List<Map<String, Any?>>,
+        sourceText: String,
+        userNote: String
+    ): String {
+        val label = if (userNote.isBlank()) "Scanned receipt / screenshot" else "Scanned receipt: $userNote"
+        chatDao.insertMessage(ChatMessage(message = label, isUser = true))
+        val reply = proposeAdds(items, sourceText.ifBlank { userNote })
+        val replyMsg = ChatMessage(id = QUICK_ID + UUID.randomUUID(), message = reply, isUser = false)
+        _lastReply.value = ReplySubject(
+            messageId = replyMsg.id,
+            tool = PennyWiseTools.ADD_TRANSACTIONS,
+            saved = false
+        )
+        runCatching { chatDao.insertMessage(replyMsg) }
+        return reply
+    }
+
+    /**
      * A compareSpending call, or a plain this-month lookup (a total, or one category's) for a
      * message that names last month or week: the small model reaches for it in Hinglish for "more
      * than last month?". Income isn't compared; [datesAsked] gives it the days named.

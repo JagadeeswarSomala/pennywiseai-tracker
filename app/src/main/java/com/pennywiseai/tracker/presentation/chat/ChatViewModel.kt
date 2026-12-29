@@ -1,6 +1,7 @@
 package com.pennywiseai.tracker.presentation.chat
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.pennywiseai.tracker.R
@@ -15,6 +16,7 @@ import com.pennywiseai.tracker.data.preferences.UserPreferencesRepository
 import com.pennywiseai.tracker.data.repository.LlmRepository
 import com.pennywiseai.tracker.data.repository.ModelRepository
 import com.pennywiseai.tracker.data.repository.ModelState
+import com.pennywiseai.tracker.data.service.ReceiptAiExtractor
 import com.pennywiseai.tracker.ui.UiText
 import com.pennywiseai.tracker.ui.components.SETTLED_HOLD_MILLIS
 import com.pennywiseai.tracker.ui.components.canRunAiModel
@@ -54,6 +56,7 @@ class ChatViewModel @Inject constructor(
     private val chatSuggestions: com.pennywiseai.tracker.data.repository.ChatSuggestions,
     @com.pennywiseai.tracker.core.ApplicationScope private val appScope: kotlinx.coroutines.CoroutineScope,
     private val chatDrafts: ChatDraftInbox,
+    private val receiptAiExtractor: ReceiptAiExtractor,
 ) : ViewModel() {
 
     /** A question asked from the quick add mic, for the message box. */
@@ -385,6 +388,43 @@ class ChatViewModel @Inject constructor(
                     isLoading = false,
                     error = errorMessage
                 )
+                _currentResponse.value = ""
+            }
+        }
+    }
+
+    /**
+     * Scans a receipt photo or UPI screenshot with on-device OCR + Gemini Nano
+     * and opens the standard confirmation card without auto-saving.
+     */
+    fun sendImage(imageUri: Uri, note: String = "") {
+        if (_uiState.value.isLoading || _isConfirming.value) return
+        llmRepository.clearPendingAction()
+
+        sendJob = viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isLoading = true,
+                error = null,
+                replyTopic = null
+            )
+            _currentResponse.value = ""
+            try {
+                val extracted = receiptAiExtractor.extractTransactions(imageUri, note)
+                    .getOrElse { throw it }
+                llmRepository.proposeExtractedAdds(
+                    items = extracted.items,
+                    sourceText = extracted.sourceText,
+                    userNote = note
+                )
+                _uiState.value = _uiState.value.copy(isLoading = false)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = sendErrorText(e, R.string.chat_error_generate_failed)
+                )
+            } finally {
                 _currentResponse.value = ""
             }
         }
