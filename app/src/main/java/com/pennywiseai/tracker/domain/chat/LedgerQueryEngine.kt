@@ -125,6 +125,10 @@ object LedgerQueryEngine {
                 val end = if (y == today.year) today else LocalDate.of(y, 12, 31)
                 DateRange(LocalDate.of(y, 1, 1), end)
             }
+            Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(p) -> {
+                runCatching { LocalDate.parse(p) }.getOrNull()?.let { DateRange(it, it) }
+                    ?: DateRange(today.withDayOfMonth(1), today)
+            }
             Regex("^\\d{4}-\\d{2}$").matches(p) -> {
                 val ym = YearMonth.parse(p)
                 val end = if (ym == YearMonth.from(today)) today else ym.atEndOfMonth()

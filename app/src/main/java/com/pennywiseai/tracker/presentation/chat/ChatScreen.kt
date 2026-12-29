@@ -94,7 +94,8 @@ fun ChatScreen(
     onNavigateToSettings: () -> Unit,
     /** Opens Home's Safe to spend, ready for a price. */
     onAfford: () -> Unit = {},
-    onOpenLink: (ReplyLink) -> Unit = {}
+    onOpenLink: (ReplyLink) -> Unit = {},
+    onOpenFullEditor: (com.pennywiseai.tracker.data.model.TransactionDraft) -> Unit = {}
 ) {
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val pendingImageUri by viewModel.pendingImageUri.collectAsStateWithLifecycle()
@@ -454,6 +455,10 @@ fun ChatScreen(
                                                 saved = uiState.cardSaved,
                                                 onToggle = viewModel::toggleRow,
                                                 onEdit = viewModel::editRow,
+                                                onOpenFullEditor = { draft ->
+                                                    viewModel.dismissPendingAction()
+                                                    onOpenFullEditor(draft)
+                                                },
                                                 onConfirm = viewModel::confirmPendingAction,
                                                 onDismiss = viewModel::dismissPendingAction,
                                                 modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)

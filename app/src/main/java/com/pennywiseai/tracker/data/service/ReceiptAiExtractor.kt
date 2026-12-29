@@ -96,6 +96,8 @@ class ReceiptAiExtractor @Inject constructor(
         }
 
         // Step 3: snap every category strictly onto the user's closed taxonomy
+        // and compute exact days_ago from any extracted YYYY-MM-DD date
+        val today = java.time.LocalDate.now()
         val normalized = parsedItems.map { item ->
             val map = item.toMutableMap()
             val isIncome = map["type"]?.toString()?.equals("INCOME", ignoreCase = true) == true
@@ -107,6 +109,14 @@ class ReceiptAiExtractor @Inject constructor(
                 allowedCategories = allowed,
                 fallback = fallback
             )
+            val rawDate = map["date"]?.toString()?.trim().orEmpty()
+            val parsedDate = if (rawDate.isNotEmpty()) {
+                runCatching { java.time.LocalDate.parse(rawDate) }.getOrNull()
+            } else null
+            if (parsedDate != null) {
+                val days = java.time.temporal.ChronoUnit.DAYS.between(parsedDate, today).toInt().coerceAtLeast(0)
+                map["days_ago"] = days
+            }
             map
         }
 
@@ -129,6 +139,7 @@ class ReceiptAiExtractor @Inject constructor(
         appendLine("For merchant, use the shop, payee, or person name — never a bank/UPI app name like GPay, PhonePe, Paytm, HDFC, or SBI.")
         appendLine("Use type EXPENSE for money paid/sent, INCOME for money received/refund/cashback.")
         appendLine("Use currency ISO code (e.g. INR) when shown or implied by ₹ / Rs.")
+        appendLine("date: extract the exact transaction date visible on the receipt/screenshot in YYYY-MM-DD format (today is ${java.time.LocalDate.now()}). Leave empty if no date is visible.")
         appendLine("days_ago: 0 for today or unknown, 1 for yesterday.")
         if (expenseCategories.isNotEmpty()) {
             appendLine("Allowed expense categories (pick ONLY exact names): ${expenseCategories.joinToString(", ")}")
@@ -179,7 +190,7 @@ class ReceiptAiExtractor @Inject constructor(
         const val TAG = "ReceiptAiExtractor"
         const val MIN_OCR_CHARS = 10
         val RECEIPT_JSON_SCHEMA = """
-            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"days_ago":number}]}
+            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","days_ago":number}]}
         """.trimIndent()
     }
 }

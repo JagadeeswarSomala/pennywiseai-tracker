@@ -425,12 +425,15 @@ class NanoLlmServiceImpl @Inject constructor(
         val maxAmt = (args["maxAmount"] as? Number)?.toDouble()?.takeIf { it > 0.0 }?.let { BigDecimal.valueOf(it) }
         val limit = (args["limit"] as? Number)?.toInt()
 
-        val inferredMode = args["mode"]?.toString()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-            ?: when {
-                minAmt != null || maxAmt != null -> "list"
-                !args["groupBy"]?.toString().isNullOrBlank() && args["groupBy"]?.toString() != "none" -> "group_by"
-                else -> "total"
-            }
+        val rawMode = args["mode"]?.toString()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val explicitGroupBy = args["groupBy"]?.toString()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "none" }
+        val inferredMode = when {
+            rawMode == "total" && explicitGroupBy != null -> "group_by"
+            rawMode != null -> rawMode
+            minAmt != null || maxAmt != null -> "list"
+            explicitGroupBy != null -> "group_by"
+            else -> "total"
+        }
 
         return LedgerQuery(
             mode = inferredMode,
@@ -444,7 +447,7 @@ class NanoLlmServiceImpl @Inject constructor(
             type = args["type"]?.toString()?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: "EXPENSE",
             minAmount = minAmt,
             maxAmount = maxAmt,
-            groupBy = args["groupBy"]?.toString()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "none" } ?: "category",
+            groupBy = explicitGroupBy ?: "category",
             sortBy = args["sortBy"]?.toString()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "amount_desc",
             limit = limit
         )
@@ -468,9 +471,11 @@ class NanoLlmServiceImpl @Inject constructor(
 
             Available tools:
             1. Unified stats, totals, rankings, transaction lists & comparisons:
-               {"tool":"${PennyWiseTools.QUERY_LEDGER}","arguments":{"mode":"total|list|group_by|compare","period":"this_month|last_month|this_week|last_week|today|yesterday|YYYY-MM|YYYY|all","from":"","to":"","category":"","merchant":"","tag":"","account":"","type":"EXPENSE|INCOME|ALL","minAmount":0,"maxAmount":0,"groupBy":"category|merchant|account|date|month|day_of_week|tag","sortBy":"amount_desc|amount_asc|date_desc|count_desc","limit":5}}
+               {"tool":"${PennyWiseTools.QUERY_LEDGER}","arguments":{"mode":"total|list|group_by|compare","period":"this_month|last_month|this_week|last_week|today|yesterday|YYYY-MM-DD|YYYY-MM|YYYY|all","from":"","to":"","category":"","merchant":"","tag":"","account":"","type":"EXPENSE|INCOME|ALL","minAmount":0,"maxAmount":0,"groupBy":"category|merchant|account|date|month|day_of_week|tag","sortBy":"amount_desc|amount_asc|date_desc|count_desc","limit":5}}
                - "top spends in $currentYear" -> mode="group_by", groupBy="category", period="$currentYear"
+               - "top 5 expenses from others" -> mode="list", category="Others", period="$currentYear", sortBy="amount_desc", limit=5
                - "in others, top 5 dates" -> mode="group_by", groupBy="date", category="Others", period="$currentYear", limit=5
+               - "15 nov $currentYear txns" -> mode="list", period="$currentYear-11-15", category="", limit=15
                - "transaction list >= 50000" -> mode="list", minAmount=50000, period="$currentYear", category="", limit=15
                - "how much spent for home tag this month" -> mode="total", tag="home", period="this_month"
                - "compare this month vs last month" -> mode="compare", period="this_month"

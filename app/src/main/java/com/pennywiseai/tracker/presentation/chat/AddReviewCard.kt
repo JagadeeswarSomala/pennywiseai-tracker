@@ -99,6 +99,7 @@ internal fun AddReviewCard(
     saved: Boolean,
     onToggle: (Int) -> Unit,
     onEdit: (Int, TransactionDraft) -> Unit,
+    onOpenFullEditor: ((TransactionDraft) -> Unit)? = null,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -162,7 +163,10 @@ internal fun AddReviewCard(
             draft = row.draft,
             categories = categories,
             onDismiss = { editing = null },
-            onSave = { draft -> onEdit(row.id, draft); editing = null }
+            onSave = { draft -> onEdit(row.id, draft); editing = null },
+            onOpenFullEditor = onOpenFullEditor?.let { open ->
+                { draft -> editing = null; open(draft) }
+            }
         )
     }
 }
@@ -233,7 +237,8 @@ private fun ReviewRowEditSheet(
     draft: TransactionDraft,
     categories: List<CategoryEntity>,
     onDismiss: () -> Unit,
-    onSave: (TransactionDraft) -> Unit
+    onSave: (TransactionDraft) -> Unit,
+    onOpenFullEditor: ((TransactionDraft) -> Unit)? = null
 ) {
     var amount by rememberSaveable { mutableStateOf(draft.amount.stripTrailingZeros().toPlainString()) }
     val merchantState = rememberTextFieldState(draft.merchant)
@@ -342,6 +347,27 @@ private fun ReviewRowEditSheet(
                     TextButton(onClick = { keepAccount = false }, shapes = ButtonDefaults.shapes()) {
                         Text("${stringResource(R.string.chat_action_edit_remove_account)}: ${draft.accountLabel}")
                     }
+                }
+                if (onOpenFullEditor != null) {
+                    TextButton(
+                        onClick = withCommittedText {
+                            val linked = keepAccount && currency == draft.currency
+                            val updated = draft.copy(
+                                amount = ChatMessageFacts.parseAmount(amount) ?: draft.amount,
+                                merchant = merchant.trim().ifEmpty { draft.merchant },
+                                type = type,
+                                category = category,
+                                currency = currency,
+                                date = date,
+                                bankName = draft.bankName.takeIf { linked },
+                                accountLast4 = draft.accountLast4.takeIf { linked },
+                                accountLabel = if (linked || draft.bankName == null) draft.accountLabel else noAccount
+                            )
+                            onOpenFullEditor(updated)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shapes = ButtonDefaults.shapes()
+                    ) { Text("Open full editor (tags, account, notes)") }
                 }
                 Button(
                     onClick = withCommittedText {

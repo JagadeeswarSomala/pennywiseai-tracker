@@ -706,6 +706,21 @@ fun MainScreen(
                                     PlanLink.Plan.BILLS -> openPlan(tab, PlanSection.BILLS)
                                 }
                             }
+                        },
+                        onOpenFullEditor = { draft ->
+                            openRoot(
+                                AddTransaction(
+                                    amount = draft.amount.stripTrailingZeros().toPlainString(),
+                                    merchant = draft.merchant,
+                                    category = draft.category,
+                                    bankName = draft.bankName,
+                                    accountLast4 = draft.accountLast4,
+                                    currency = draft.currency,
+                                    type = draft.type.name,
+                                    dateTime = draft.date.atStartOfDay().toString(),
+                                    note = draft.sourceText
+                                )
+                            )
                         }
                     )
                 }
