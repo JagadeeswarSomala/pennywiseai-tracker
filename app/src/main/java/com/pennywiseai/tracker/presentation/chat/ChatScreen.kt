@@ -7,6 +7,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -1359,7 +1360,7 @@ private fun ChatBubble(
  * One chat message. Every reply has the owl at its start; the latest one's owl takes the
  * [topic]'s shape, with "Saved" by the time for a confirmed Add.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ChatMessageItem(
     message: com.pennywiseai.tracker.data.database.entity.ChatMessage,
@@ -1371,6 +1372,8 @@ fun ChatMessageItem(
     onOpenLink: (ReplyLink) -> Unit = {}
 ) {
     val isUser = message.isUser
+    val context = LocalContext.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     Row(
         modifier = modifier
@@ -1389,7 +1392,23 @@ fun ChatMessageItem(
         val shown = com.pennywiseai.tracker.utils.CurrencyFormatter.maskAmountsIn(message.message)
         // Colour and side show the speaker on screen; TalkBack needs it said.
         val spoken = stringResource(if (isUser) R.string.chat_said_by_you else R.string.chat_said_by_assistant, shown)
-        ChatBubble(isUser = isUser, modifier = Modifier.weight(1f, fill = false)) {
+        ChatBubble(
+            isUser = isUser,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .combinedClickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                    onLongClickLabel = "Copy",
+                    onLongClick = {
+                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PennyWise message", shown))
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        android.widget.Toast.makeText(context, "Copied", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                )
+        ) {
             Text(
                 text = shown,
                 modifier = Modifier.semantics { contentDescription = spoken },
