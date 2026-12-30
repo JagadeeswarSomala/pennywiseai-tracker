@@ -147,6 +147,7 @@ open class UserPreferencesRepository internal constructor(
         val APP_FONT = stringPreferencesKey("app_font")
         val HAS_SKIPPED_SMS_PERMISSION = booleanPreferencesKey("has_skipped_sms_permission")
         val DEVELOPER_MODE_ENABLED = booleanPreferencesKey("developer_mode_enabled")
+        val RECEIPT_SCAN_USE_VISION = booleanPreferencesKey("receipt_scan_use_vision")
         val COUNT_CREDIT_AS_EXPENSE = booleanPreferencesKey("count_credit_as_expense")
         val SHOW_UNUSED_CARD_LIMIT = booleanPreferencesKey("show_unused_card_limit")
         val ATM_CASH_TO_WALLET = booleanPreferencesKey("atm_cash_to_wallet")
@@ -617,6 +618,17 @@ open class UserPreferencesRepository internal constructor(
     suspend fun setDeveloperModeEnabled(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.DEVELOPER_MODE_ENABLED] = enabled
+        }
+    }
+
+    val useVisionForReceipts: Flow<Boolean> = dataStore.data
+        .map { preferences ->
+            preferences[PreferencesKeys.RECEIPT_SCAN_USE_VISION] ?: true
+        }
+
+    suspend fun setUseVisionForReceipts(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.RECEIPT_SCAN_USE_VISION] = enabled
         }
     }
 

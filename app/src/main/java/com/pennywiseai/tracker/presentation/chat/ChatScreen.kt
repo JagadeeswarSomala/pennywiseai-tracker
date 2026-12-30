@@ -108,6 +108,7 @@ fun ChatScreen(
     val categories by viewModel.categories.collectAsStateWithLifecycle()
     val isConfirming by viewModel.isConfirming.collectAsStateWithLifecycle()
     val isDeveloperMode by viewModel.isDeveloperModeEnabled.collectAsStateWithLifecycle()
+    val useVisionForReceipts by viewModel.useVisionForReceipts.collectAsStateWithLifecycle()
     val chatStats by viewModel.chatStats.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val downloadedMB by viewModel.downloadedMB.collectAsStateWithLifecycle()
@@ -243,6 +244,8 @@ fun ChatScreen(
                     // clearable without one.
                     ClearChatAction(
                         visible = messages.isNotEmpty() && modelState != ModelState.LOADING,
+                        useVisionForReceipts = useVisionForReceipts,
+                        onToggleVisionMode = { viewModel.setUseVisionForReceipts(!useVisionForReceipts) },
                         onClear = viewModel::clearChat
                     )
                 }
@@ -664,9 +667,14 @@ private fun chatListPadding() = PaddingValues(
     bottom = Spacing.md
 )
 
-/** The header's overflow: AI Debug Log (copyable behind-the-scenes trace) and Clear Chat. */
+/** The header's overflow: Image scan mode toggle (Vision vs OCR), AI Debug Log, and Clear Chat. */
 @Composable
-private fun ClearChatAction(visible: Boolean, onClear: () -> Unit) {
+private fun ClearChatAction(
+    visible: Boolean,
+    useVisionForReceipts: Boolean,
+    onToggleVisionMode: () -> Unit,
+    onClear: () -> Unit
+) {
     var menuOpen by remember { mutableStateOf(false) }
     var confirming by rememberSaveable { mutableStateOf(false) }
     var showLogs by rememberSaveable { mutableStateOf(false) }
@@ -683,6 +691,19 @@ private fun ClearChatAction(visible: Boolean, onClear: () -> Unit) {
             onDismissRequest = { menuOpen = false },
             shape = MaterialTheme.shapes.large
         ) {
+            DropdownMenuItem(
+                text = { Text(if (useVisionForReceipts) "Image scan: Vision (direct)" else "Image scan: OCR (fast)") },
+                leadingIcon = {
+                    Icon(
+                        if (useVisionForReceipts) Icons.Default.Visibility else Icons.Default.DocumentScanner,
+                        contentDescription = null
+                    )
+                },
+                onClick = {
+                    onToggleVisionMode()
+                    menuOpen = false
+                }
+            )
             DropdownMenuItem(
                 text = { Text("AI Debug Log") },
                 leadingIcon = { Icon(Icons.Default.BugReport, contentDescription = null) },

@@ -64,19 +64,29 @@ class ReceiptAiExtractor @Inject constructor(
         val allCategories = (expenseCategories + incomeCategories).distinct()
         val existingTags = runCatching { tagRepository.observeAllTagNames().first() }.getOrDefault(emptyList())
         val baseCurrency = runCatching { userPreferencesRepository.baseCurrency.first() }.getOrDefault("INR")
+        val preferVision = runCatching { userPreferencesRepository.useVisionForReceipts.first() }.getOrDefault(true)
         // Devanagari OCR v2 reads both Latin/digits and the ₹ glyph natively (Latin OCR often confuses ₹ with 7).
         val ocrScript = if (baseCurrency.equals("INR", ignoreCase = true)) OcrScript.DEVANAGARI else OcrScript.LATIN
 
-        // Step 1: fast on-device OCR (reads amounts and UPI IDs reliably)
-        val ocrText = when (val ocr = localAiClient.recognizeText(image, script = ocrScript, layoutMode = OcrLayoutMode.COMPACT_PIPE)) {
-            is AiResult.Success -> ocr.data.fullText.trim()
-            is AiResult.Failure -> {
-                Log.w(TAG, "OCR failed (${ocr.error.code}): ${ocr.error.message}")
-                ""
+        // Step 1: optional ML Kit OCR (skipped completely in direct Vision mode)
+        val ocrText = if (preferVision) {
+            ""
+        } else {
+            when (val ocr = localAiClient.recognizeText(image, script = ocrScript, layoutMode = OcrLayoutMode.COMPACT_PIPE)) {
+                is AiResult.Success -> ocr.data.fullText.trim()
+                is AiResult.Failure -> {
+                    Log.w(TAG, "OCR failed (${ocr.error.code}): ${ocr.error.message}")
+                    ""
+                }
             }
         }
 
-        val useMultimodal = ocrText.length < MIN_OCR_CHARS
+        val useMultimodal = preferVision || ocrText.length < MIN_OCR_CHARS
+        val extractMode = when {
+            preferVision -> "vision_direct"
+            useMultimodal -> "vision_fallback"
+            else -> "ocr_extract"
+        }
         val instructions = buildInstructions(expenseCategories, incomeCategories, existingTags, userNote)
 
         // Step 2: Gemini Nano structured JSON extraction
@@ -88,7 +98,9 @@ class ReceiptAiExtractor @Inject constructor(
                 extraInstructions = instructions
             )
         } else {
-            Log.d(TAG, "OCR text sparse (${ocrText.length} chars); falling back to multimodal Gemini Nano")
+            if (!preferVision) {
+                Log.d(TAG, "OCR text sparse (${ocrText.length} chars); falling back to multimodal Gemini Nano")
+            }
             localAiClient.extractJson(
                 input = userNote.ifBlank { "Extract the payment transaction(s) visible in this image." },
                 jsonSchema = RECEIPT_JSON_SCHEMA,
@@ -176,8 +188,8 @@ class ReceiptAiExtractor @Inject constructor(
             userMessage = userNote,
             latencyMs = latencyMs,
             rawOutput = rawJson,
-            parsedTool = if (useMultimodal) "vision_extract" else "ocr_extract",
-            note = "script=${ocrScript.name} items=${normalized.size}"
+            parsedTool = extractMode,
+            note = if (preferVision) "script=NONE items=${normalized.size}" else "script=${ocrScript.name} items=${normalized.size}"
         )
 
         Result.success(

@@ -152,6 +152,19 @@ class ChatViewModel @Inject constructor(
             initialValue = false
         )
 
+    val useVisionForReceipts: StateFlow<Boolean> = userPreferencesRepository.useVisionForReceipts
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = true
+        )
+
+    fun setUseVisionForReceipts(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setUseVisionForReceipts(enabled)
+        }
+    }
+
     // Developer stats: what the model's window holds, as LiteRT-LM counts it.
     val chatStats = combine(llmRepository.getAllMessages(), llmRepository.contextTokens) { visible, tokens ->
         ChatStats(
