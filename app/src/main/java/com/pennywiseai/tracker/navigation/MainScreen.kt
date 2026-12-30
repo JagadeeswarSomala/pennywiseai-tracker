@@ -707,7 +707,7 @@ fun MainScreen(
                                 }
                             }
                         },
-                        onOpenFullEditor = { draft ->
+                        onOpenFullEditor = { draft, receiptPath ->
                             openRoot(
                                 AddTransaction(
                                     amount = draft.amount.stripTrailingZeros().toPlainString(),
@@ -718,7 +718,8 @@ fun MainScreen(
                                     currency = draft.currency,
                                     type = draft.type.name,
                                     dateTime = draft.date.atStartOfDay().toString(),
-                                    note = draft.note
+                                    note = draft.note,
+                                    receiptPath = receiptPath
                                 )
                             )
                         }

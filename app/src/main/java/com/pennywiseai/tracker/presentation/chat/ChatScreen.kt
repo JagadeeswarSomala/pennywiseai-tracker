@@ -95,7 +95,7 @@ fun ChatScreen(
     /** Opens Home's Safe to spend, ready for a price. */
     onAfford: () -> Unit = {},
     onOpenLink: (ReplyLink) -> Unit = {},
-    onOpenFullEditor: (com.pennywiseai.tracker.data.model.TransactionDraft) -> Unit = {}
+    onOpenFullEditor: (com.pennywiseai.tracker.data.model.TransactionDraft, String?) -> Unit = { _, _ -> }
 ) {
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val pendingImageUri by viewModel.pendingImageUri.collectAsStateWithLifecycle()
@@ -461,7 +461,7 @@ fun ChatScreen(
                                                 onEdit = viewModel::editRow,
                                                 onOpenFullEditor = { draft ->
                                                     viewModel.dismissPendingAction()
-                                                    onOpenFullEditor(draft)
+                                                    onOpenFullEditor(draft, action.receiptPath)
                                                 },
                                                 onConfirm = viewModel::confirmPendingAction,
                                                 onDismiss = viewModel::dismissPendingAction,

@@ -229,12 +229,15 @@ data class TransactionDraft(
                 "EXPENSE" -> TransactionType.EXPENSE
                 else -> null
             }
-            // A message with several rows can mix directions, so a row's own words go first. Without
-            // any, the model only gets a say when the message mentions money coming in at all.
+            val cleanNote = (args["note"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            // A message with several rows can mix directions, so a row's own words go first.
+            // Prefer the clean note (e.g. "Received from X") over noisy raw OCR text.
             val type = when {
                 manyRows -> clause?.let { statedType(it, amount, nounsCount = !SHARED_REFUND.containsMatchIn(sourceText)) }
                     ?: modelType?.takeIf { mentionsIncome(sourceText) }
                     ?: if (modelSaysIncome && incomeOnlyCategory) TransactionType.INCOME else TransactionType.EXPENSE
+                cleanNote != null && (RECEIVE_VERBS.containsMatchIn(cleanNote) || INCOME_NOUNS.containsMatchIn(cleanNote)) -> TransactionType.INCOME
+                cleanNote != null && (SPEND_VERBS.containsMatchIn(cleanNote) || SPEND_NOUNS.containsMatchIn(cleanNote)) -> TransactionType.EXPENSE
                 SPEND_VERBS.containsMatchIn(sourceText) || SPEND_NOUNS.containsMatchIn(sourceText) -> TransactionType.EXPENSE
                 RECEIVE_VERBS.containsMatchIn(sourceText) || INCOME_NOUNS.containsMatchIn(sourceText) -> TransactionType.INCOME
                 ChatMessageFacts.gotMoney(sourceText, amount) -> TransactionType.INCOME
@@ -284,7 +287,6 @@ data class TransactionDraft(
                 is String -> t.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }
                 else -> emptyList()
             }.distinct()
-            val cleanNote = (args["note"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
             return TransactionDraft(
                 amount = amount,
                 currency = currency,

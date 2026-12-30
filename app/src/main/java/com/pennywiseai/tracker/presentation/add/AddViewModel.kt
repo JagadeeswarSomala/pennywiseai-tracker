@@ -127,6 +127,7 @@ class AddViewModel @Inject constructor(
         ?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
     private val unrecognizedSmsId: Long? = savedStateHandle.get<Long>("unrecognizedSmsId")
     private val draftNote: String? = savedStateHandle.get<String>("note")
+    private val draftReceiptPath: String? = savedStateHandle.get<String>("receiptPath")
 
     // Transaction Tab State
     private val _transactionUiState = MutableStateFlow(TransactionUiState())
@@ -399,6 +400,9 @@ class AddViewModel @Inject constructor(
                     currency = draftCurrency ?: it.currency,
                     date = draftDateTime ?: it.date,
                     notes = draftNote ?: it.notes,
+                    receiptUri = draftReceiptPath?.let { path ->
+                        receiptManager.storedReceiptFile(path)?.takeIf { it.exists() }?.let(android.net.Uri::fromFile)
+                    } ?: it.receiptUri,
                     // The quick sheet always hands on its currency: only one other than the
                     // base was picked, so the base stays open for a receipt's own currency.
                     edited = it.edited + setOfNotNull(
@@ -941,7 +945,10 @@ class AddViewModel @Inject constructor(
                 _transactionUiState.update { it.copy(isLoading = true, error = null) }
                 val amount = BigDecimal(state.amount)
                 val receiptPath = state.receiptUri?.let { uri ->
-                    receiptManager.saveReceipt(uri) ?: run {
+                    val existing = draftReceiptPath?.takeIf { path ->
+                        receiptManager.storedReceiptFile(path)?.let(android.net.Uri::fromFile) == uri
+                    }
+                    existing ?: receiptManager.saveReceipt(uri) ?: run {
                         receiptSaveFailed = true
                         _transactionUiState.update {
                             it.copy(isLoading = false, receiptError = UiText.Res(R.string.add_receipt_save_failed))

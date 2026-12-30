@@ -117,6 +117,8 @@ data class AddTransaction(
     val unrecognizedSmsId: Long? = null,
     // An automation app's note (see AddAutomation).
     val note: String? = null,
+    // Already-saved receipt/screenshot relative path (from Chat image scan).
+    val receiptPath: String? = null,
     // Bills' "+" opens the Subscription form directly.
     val form: AddForm = AddForm.TRANSACTION,
     // Unique per open, so two Add screens on the stack never share one ViewModel/draft
