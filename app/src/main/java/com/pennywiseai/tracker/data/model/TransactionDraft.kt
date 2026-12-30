@@ -305,13 +305,19 @@ data class TransactionDraft(
             }
             val loanPerson = (args["person"] as? String)?.trim()
                 ?.takeIf { loanDirection != null && it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
+            val explicitDate = args["date"]?.toString()?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            val resolvedDate = explicitDate ?: today.minusDays(
+                ChatMessageFacts.daysAgo(
+                    clause?.takeIf { ChatMessageFacts.statesADay(it) } ?: sourceText,
+                    args["daysAgo"] ?: args["days_ago"]
+                ).toLong()
+            )
             return TransactionDraft(
                 amount = amount,
                 currency = currency,
-                // LiteRT-LM snake_cases parameter names.
-                date = today.minusDays(
-                    ChatMessageFacts.daysAgo(clause?.takeIf { ChatMessageFacts.statesADay(it) } ?: sourceText, args["daysAgo"] ?: args["days_ago"]).toLong()
-                ),
+                date = resolvedDate,
                 merchant = if (isAccountName) category else merchant,
                 category = category,
                 type = type,
