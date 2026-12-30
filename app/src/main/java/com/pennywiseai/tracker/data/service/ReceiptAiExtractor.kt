@@ -1,6 +1,15 @@
 package com.pennywiseai.tracker.data.service
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageDecoder
+import android.graphics.Paint
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import com.local.nanobridge.coreai.LocalAiClient
 import com.local.nanobridge.coreai.internal.JsonExtractor
@@ -12,6 +21,7 @@ import com.pennywiseai.tracker.data.preferences.UserPreferencesRepository
 import com.pennywiseai.tracker.data.repository.CategoryRepository
 import com.pennywiseai.tracker.data.repository.TagRepository
 import com.pennywiseai.tracker.domain.category.CategoryTaxonomyResolver
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -24,6 +34,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import java.io.File
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
@@ -38,6 +49,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class ReceiptAiExtractor @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val localAiClient: LocalAiClient,
     private val categoryRepository: CategoryRepository,
     private val tagRepository: TagRepository,
@@ -82,7 +94,7 @@ class ReceiptAiExtractor @Inject constructor(
         }
 
         val useMultimodal = preferVision || ocrText.length < MIN_OCR_CHARS
-        val extractMode = when {
+        var effectiveMode = when {
             preferVision -> "vision_direct"
             useMultimodal -> "vision_fallback"
             else -> "ocr_extract"
@@ -91,7 +103,7 @@ class ReceiptAiExtractor @Inject constructor(
 
         // Step 2: Gemini Nano structured JSON extraction
         val startNs = System.nanoTime()
-        val rawResult = if (!useMultimodal) {
+        var rawResult = if (!useMultimodal) {
             localAiClient.extractJson(
                 input = ocrText,
                 jsonSchema = RECEIPT_JSON_SCHEMA,
@@ -108,6 +120,33 @@ class ReceiptAiExtractor @Inject constructor(
                 images = listOf(image)
             )
         }
+
+        // If color Vision failed (e.g. safety filter false positive on phone screenshots) or yielded
+        // no items, retry once with a grayscale bitmap while keeping color first for income/expense cues.
+        var retryNote: String? = null
+        val firstEmpty = rawResult is AiResult.Success && parseItems(rawResult.data).isEmpty()
+        if (useMultimodal && (rawResult is AiResult.Failure || firstEmpty)) {
+            val firstReason = when (val r = rawResult) {
+                is AiResult.Failure -> "${r.error.code}: ${r.error.message}"
+                is AiResult.Success -> "empty_items"
+            }
+            val grayBitmap = runCatching { loadGrayscaleBitmap(imageUri) }.getOrNull()
+            if (grayBitmap != null) {
+                try {
+                    Log.d(TAG, "Color Vision failed ($firstReason); retrying with grayscale bitmap")
+                    rawResult = localAiClient.extractJson(
+                        input = userNote.ifBlank { "Extract the payment transaction(s) visible in this image." },
+                        jsonSchema = RECEIPT_JSON_SCHEMA,
+                        extraInstructions = instructions,
+                        images = listOf(AiImage.BitmapImage(grayBitmap))
+                    )
+                    effectiveMode = "vision_grayscale_retry"
+                    retryNote = "retry_after=$firstReason"
+                } finally {
+                    if (!grayBitmap.isRecycled) grayBitmap.recycle()
+                }
+            }
+        }
         val latencyMs = (System.nanoTime() - startNs) / 1_000_000
 
         val rawJson = when (rawResult) {
@@ -117,7 +156,8 @@ class ReceiptAiExtractor @Inject constructor(
                     stage = "RECEIPT_EXTRACT_FAILURE",
                     userMessage = userNote,
                     latencyMs = latencyMs,
-                    note = "${rawResult.error.code}: ${rawResult.error.message}"
+                    parsedTool = effectiveMode,
+                    note = listOfNotNull("${rawResult.error.code}: ${rawResult.error.message}", retryNote).joinToString(" | ")
                 )
                 return@withContext Result.failure(IllegalStateException(rawResult.error.message))
             }
@@ -129,7 +169,9 @@ class ReceiptAiExtractor @Inject constructor(
                 stage = "RECEIPT_EXTRACT_EMPTY",
                 userMessage = userNote,
                 latencyMs = latencyMs,
-                rawOutput = rawJson
+                rawOutput = rawJson,
+                parsedTool = effectiveMode,
+                note = retryNote
             )
             return@withContext Result.failure(IllegalStateException("Could not find any transaction details in the image."))
         }
@@ -188,8 +230,11 @@ class ReceiptAiExtractor @Inject constructor(
             userMessage = userNote,
             latencyMs = latencyMs,
             rawOutput = rawJson,
-            parsedTool = extractMode,
-            note = if (preferVision) "script=NONE items=${normalized.size}" else "script=${ocrScript.name} items=${normalized.size}"
+            parsedTool = effectiveMode,
+            note = listOfNotNull(
+                if (preferVision) "script=NONE items=${normalized.size}" else "script=${ocrScript.name} items=${normalized.size}",
+                retryNote
+            ).joinToString(" | ")
         )
 
         Result.success(
@@ -266,6 +311,41 @@ class ReceiptAiExtractor @Inject constructor(
         }
         is JsonArray -> el.map { jsonElementToAny(it) }
         is JsonObject -> jsonObjectToMap(el)
+    }
+
+    private fun loadGrayscaleBitmap(uri: Uri): Bitmap? {
+        val file = uri.takeIf { it.scheme == "file" }?.path?.let { File(it) }
+        val sourceBitmap = when {
+            file != null && file.exists() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.isMutableRequired = false
+                    }
+                } else {
+                    BitmapFactory.decodeFile(file.absolutePath)
+                }
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, _, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = false
+                }
+            }
+            else -> context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        } ?: return null
+
+        return try {
+            val gray = Bitmap.createBitmap(sourceBitmap.width, sourceBitmap.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(gray)
+            val paint = Paint().apply {
+                colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+            }
+            canvas.drawBitmap(sourceBitmap, 0f, 0f, paint)
+            gray
+        } finally {
+            if (!sourceBitmap.isRecycled) sourceBitmap.recycle()
+        }
     }
 
     private companion object {
