@@ -183,7 +183,8 @@ class AddTransactionUseCase @Inject constructor(
                 type = draft.type,
                 // Identical rows need their own hash. The nanos give them one and can't change the day.
                 date = draft.date.atTime(time.withNano(index)),
-                notes = "Added from chat: \"${draft.sourceText}\"",
+                notes = draft.note?.trim().orEmpty(),
+                tags = draft.tags,
                 bankName = draft.bankName,
                 accountLast4 = draft.accountLast4,
                 currency = draft.currency,

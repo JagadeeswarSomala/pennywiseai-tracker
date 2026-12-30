@@ -97,6 +97,7 @@ internal fun AddReviewCard(
     categories: List<CategoryEntity>,
     enabled: Boolean,
     saved: Boolean,
+    hasReceipt: Boolean = false,
     onToggle: (Int) -> Unit,
     onEdit: (Int, TransactionDraft) -> Unit,
     onOpenFullEditor: ((TransactionDraft) -> Unit)? = null,
@@ -126,8 +127,27 @@ internal fun AddReviewCard(
                 color = fg
             )
             Text(text = stringResource(R.string.chat_action_suggestion), style = MaterialTheme.typography.bodySmall, color = fg)
+            if (hasReceipt) {
+                Text(
+                    text = "Screenshot will be attached",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fg.copy(alpha = 0.85f)
+                )
+            }
             rows.forEach { row ->
                 ReviewRowItem(row, enabled, onToggle = { onToggle(row.id) }, onEdit = { editing = row.id })
+                val metaParts = buildList {
+                    if (row.draft.tags.isNotEmpty()) add(row.draft.tags.joinToString(" ") { "#$it" })
+                    row.draft.note?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+                if (metaParts.isNotEmpty()) {
+                    Text(
+                        text = metaParts.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = fg.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(start = Dimensions.Icon.avatar)
+                    )
+                }
             }
             // No amounts in here: the rows above keep their (masked) figures out of the crossfade.
             Crossfade(saved, animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(), label = "addCardActions") { done ->

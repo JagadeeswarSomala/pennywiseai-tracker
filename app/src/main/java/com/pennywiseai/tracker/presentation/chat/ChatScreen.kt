@@ -456,6 +456,7 @@ fun ChatScreen(
                                                 categories = categories,
                                                 enabled = !isConfirming,
                                                 saved = uiState.cardSaved,
+                                                hasReceipt = action.receiptPath != null,
                                                 onToggle = viewModel::toggleRow,
                                                 onEdit = viewModel::editRow,
                                                 onOpenFullEditor = { draft ->

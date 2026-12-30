@@ -428,8 +428,20 @@ class ChatViewModel @Inject constructor(
             )
             _currentResponse.value = ""
             try {
-                val receiptPath = runCatching { receiptManager.saveReceipt(imageUri) }.getOrNull()
-                val extracted = receiptAiExtractor.extractTransactions(imageUri, note)
+                val receiptPath = receiptManager.saveReceipt(imageUri)
+                if (receiptPath == null) {
+                    com.pennywiseai.tracker.data.service.ChatDebugLog.record(
+                        stage = "RECEIPT_SAVE_FAILED",
+                        userMessage = note,
+                        note = "ReceiptManager.saveReceipt returned null for uri=$imageUri"
+                    )
+                }
+                // Run extraction from the persisted local file URI when saved, so temporary
+                // ACTION_SEND content:// read permissions never expire mid-extraction.
+                val extractionUri = receiptPath?.let { path ->
+                    android.net.Uri.fromFile(java.io.File(context.filesDir, path))
+                } ?: imageUri
+                val extracted = receiptAiExtractor.extractTransactions(extractionUri, note)
                     .getOrElse { throw it }
                 llmRepository.proposeExtractedAdds(
                     items = extracted.items,

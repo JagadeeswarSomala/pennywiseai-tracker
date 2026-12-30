@@ -28,7 +28,9 @@ data class TransactionDraft(
     val accountLabel: String,
     val sourceText: String,
     /** False when the message doesn't contain [amount]: the card asks the user to check it. */
-    val amountInMessage: Boolean
+    val amountInMessage: Boolean,
+    val tags: List<String> = emptyList(),
+    val note: String? = null
 ) {
     companion object {
         // Whole words, so "مراتب" isn't "راتب" and Milan's "मिलान" isn't "मिला". Arabic keeps its
@@ -277,6 +279,12 @@ data class TransactionDraft(
             // An account's balance moves by the raw amount, so only a transaction in its own currency may link.
             val account = matches.singleOrNull()?.takeIf { it.currency == currency }
             val ambiguous = matches.size > 1
+            val rawTags = when (val t = args["tags"]) {
+                is List<*> -> t.mapNotNull { it?.toString()?.trim()?.removePrefix("#")?.takeIf(String::isNotEmpty) }
+                is String -> t.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }
+                else -> emptyList()
+            }.distinct()
+            val cleanNote = (args["note"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
             return TransactionDraft(
                 amount = amount,
                 currency = currency,
@@ -292,7 +300,9 @@ data class TransactionDraft(
                 accountLabel = account?.let { "${it.bankName} ••${it.accountLast4}" }
                     ?: if (ambiguous) ambiguousAccountLabel else noAccountLabel,
                 sourceText = sourceText,
-                amountInMessage = ChatMessageFacts.statesAmount(sourceText, amount)
+                amountInMessage = ChatMessageFacts.statesAmount(sourceText, amount),
+                tags = rawTags,
+                note = cleanNote
             )
         }
     }

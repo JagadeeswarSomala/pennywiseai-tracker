@@ -718,7 +718,7 @@ fun MainScreen(
                                     currency = draft.currency,
                                     type = draft.type.name,
                                     dateTime = draft.date.atStartOfDay().toString(),
-                                    note = draft.sourceText
+                                    note = draft.note
                                 )
                             )
                         }

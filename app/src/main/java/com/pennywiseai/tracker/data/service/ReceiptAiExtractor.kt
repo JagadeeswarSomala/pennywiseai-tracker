@@ -8,6 +8,7 @@ import com.local.nanobridge.coreai.model.AiImage
 import com.local.nanobridge.coreai.model.AiResult
 import com.local.nanobridge.coreai.model.OcrLayoutMode
 import com.pennywiseai.tracker.data.repository.CategoryRepository
+import com.pennywiseai.tracker.data.repository.TagRepository
 import com.pennywiseai.tracker.domain.category.CategoryTaxonomyResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -21,20 +22,23 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Extracts structured transaction drafts from a receipt photo or UPI screenshot
- * (GPay, PhonePe, Paytm, bank alert) using a two-step hybrid pipeline:
- * 1. On-device ML Kit OCR (`OcrEngine`) for exact digits, amounts, and merchant text.
- * 2. Gemini Nano (`LocalAiClient.extractJson`) to map OCR text onto PennyWise's
- *    closed category taxonomy — falling back to multimodal image input if OCR is sparse.
+ * Extracts structured transaction drafts (including exact date, tags, and clean note)
+ * from a receipt photo or UPI screenshot using a two-step hybrid pipeline:
+ * 1. On-device ML Kit OCR (`OcrEngine`) for exact digits, dates, amounts, and merchant text.
+ * 2. Gemini Nano (`LocalAiClient.extractJson`) mapping OCR + user note onto PennyWise's
+ *    closed category taxonomy and existing tags — falling back to multimodal image input if OCR is sparse.
  */
 @Singleton
 class ReceiptAiExtractor @Inject constructor(
     private val localAiClient: LocalAiClient,
-    private val categoryRepository: CategoryRepository
+    private val categoryRepository: CategoryRepository,
+    private val tagRepository: TagRepository
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -55,6 +59,7 @@ class ReceiptAiExtractor @Inject constructor(
         val expenseCategories = visibleCategories.filter { !it.isIncome }.map { it.name }
         val incomeCategories = visibleCategories.filter { it.isIncome }.map { it.name }
         val allCategories = (expenseCategories + incomeCategories).distinct()
+        val existingTags = runCatching { tagRepository.observeAllTagNames().first() }.getOrDefault(emptyList())
 
         // Step 1: fast on-device OCR (reads amounts and UPI IDs reliably)
         val ocrText = when (val ocr = localAiClient.recognizeText(image, layoutMode = OcrLayoutMode.COMPACT_PIPE)) {
@@ -66,9 +71,10 @@ class ReceiptAiExtractor @Inject constructor(
         }
 
         val useMultimodal = ocrText.length < MIN_OCR_CHARS
-        val instructions = buildInstructions(expenseCategories, incomeCategories, userNote)
+        val instructions = buildInstructions(expenseCategories, incomeCategories, existingTags, userNote)
 
         // Step 2: Gemini Nano structured JSON extraction
+        val startNs = System.nanoTime()
         val rawResult = if (!useMultimodal) {
             localAiClient.extractJson(
                 input = ocrText,
@@ -84,20 +90,35 @@ class ReceiptAiExtractor @Inject constructor(
                 images = listOf(image)
             )
         }
+        val latencyMs = (System.nanoTime() - startNs) / 1_000_000
 
         val rawJson = when (rawResult) {
             is AiResult.Success -> rawResult.data
-            is AiResult.Failure -> return@withContext Result.failure(IllegalStateException(rawResult.error.message))
+            is AiResult.Failure -> {
+                ChatDebugLog.record(
+                    stage = "RECEIPT_EXTRACT_FAILURE",
+                    userMessage = userNote,
+                    latencyMs = latencyMs,
+                    note = "${rawResult.error.code}: ${rawResult.error.message}"
+                )
+                return@withContext Result.failure(IllegalStateException(rawResult.error.message))
+            }
         }
 
         val parsedItems = parseItems(rawJson)
         if (parsedItems.isEmpty()) {
+            ChatDebugLog.record(
+                stage = "RECEIPT_EXTRACT_EMPTY",
+                userMessage = userNote,
+                latencyMs = latencyMs,
+                rawOutput = rawJson
+            )
             return@withContext Result.failure(IllegalStateException("Could not find any transaction details in the image."))
         }
 
-        // Step 3: snap every category strictly onto the user's closed taxonomy
-        // and compute exact days_ago from any extracted YYYY-MM-DD date
-        val today = java.time.LocalDate.now()
+        // Step 3: snap categories & tags strictly onto canonical spellings,
+        // compute exact days_ago from extracted YYYY-MM-DD date, and keep notes clean
+        val today = LocalDate.now()
         val normalized = parsedItems.map { item ->
             val map = item.toMutableMap()
             val isIncome = map["type"]?.toString()?.equals("INCOME", ignoreCase = true) == true
@@ -111,14 +132,35 @@ class ReceiptAiExtractor @Inject constructor(
             )
             val rawDate = map["date"]?.toString()?.trim().orEmpty()
             val parsedDate = if (rawDate.isNotEmpty()) {
-                runCatching { java.time.LocalDate.parse(rawDate) }.getOrNull()
+                runCatching { LocalDate.parse(rawDate) }.getOrNull()
             } else null
             if (parsedDate != null) {
-                val days = java.time.temporal.ChronoUnit.DAYS.between(parsedDate, today).toInt().coerceAtLeast(0)
-                map["days_ago"] = days
+                map["days_ago"] = ChronoUnit.DAYS.between(parsedDate, today).toInt().coerceAtLeast(0)
             }
+            val rawTags = when (val t = map["tags"]) {
+                is List<*> -> t.mapNotNull { it?.toString() }
+                is String -> t.split(',')
+                else -> emptyList()
+            }
+            map["tags"] = CategoryTaxonomyResolver.resolveTags(
+                rawTags = rawTags,
+                existingTags = existingTags,
+                allowNewTags = true
+            )
+            // Never copy raw OCR text into note; keep only an explicit user note or model-extracted short note.
+            val extractedNote = map["note"]?.toString()?.trim().orEmpty()
+            map["note"] = extractedNote.ifBlank { userNote.trim() }.takeIf { it.isNotBlank() }
             map
         }
+
+        ChatDebugLog.record(
+            stage = "RECEIPT_EXTRACT",
+            userMessage = userNote,
+            latencyMs = latencyMs,
+            rawOutput = rawJson,
+            parsedTool = if (useMultimodal) "vision_extract" else "ocr_extract",
+            note = "items=${normalized.size}"
+        )
 
         Result.success(
             ExtractedReceipt(
@@ -132,20 +174,25 @@ class ReceiptAiExtractor @Inject constructor(
     private fun buildInstructions(
         expenseCategories: List<String>,
         incomeCategories: List<String>,
+        existingTags: List<String>,
         userNote: String
     ): String = buildString {
-        appendLine("Extract the final paid or received transaction(s) from this receipt or UPI screenshot.")
-        appendLine("Prefer the GRAND TOTAL / final paid amount, NOT subtotal, tax, discount, or balance.")
-        appendLine("For merchant, use the shop, payee, or person name — never a bank/UPI app name like GPay, PhonePe, Paytm, HDFC, or SBI.")
+        appendLine("Extract the final paid or received transaction(s) from this receipt or payment screenshot.")
+        appendLine("Prefer the final paid total rather than subtotal, tax, discount, or balance.")
+        appendLine("For merchant, use the shop, payee, or person name — not a payment app or bank name.")
         appendLine("Use type EXPENSE for money paid/sent, INCOME for money received/refund/cashback.")
-        appendLine("Use currency ISO code (e.g. INR) when shown or implied by ₹ / Rs.")
-        appendLine("date: extract the exact transaction date visible on the receipt/screenshot in YYYY-MM-DD format (today is ${java.time.LocalDate.now()}). Leave empty if no date is visible.")
-        appendLine("days_ago: 0 for today or unknown, 1 for yesterday.")
+        appendLine("Use currency ISO code when shown or implied.")
+        appendLine("date: extract the exact transaction date visible in YYYY-MM-DD format (today is ${LocalDate.now()}). Leave empty if absent.")
+        appendLine("tags: extract any tags requested in the user note (matching existing tag spellings when close). Empty array [] if none.")
+        appendLine("note: short clean user-facing description from the user note only (do NOT copy raw OCR text, reference numbers, or timestamps). Empty string if none.")
         if (expenseCategories.isNotEmpty()) {
-            appendLine("Allowed expense categories (pick ONLY exact names): ${expenseCategories.joinToString(", ")}")
+            appendLine("Allowed expense categories (exact names only): ${expenseCategories.joinToString(", ")}")
         }
         if (incomeCategories.isNotEmpty()) {
-            appendLine("Allowed income categories (pick ONLY exact names): ${incomeCategories.joinToString(", ")}")
+            appendLine("Allowed income categories (exact names only): ${incomeCategories.joinToString(", ")}")
+        }
+        if (existingTags.isNotEmpty()) {
+            appendLine("Existing tags: ${existingTags.joinToString(", ")}")
         }
         if (userNote.isNotBlank()) {
             appendLine("User note: $userNote")
@@ -190,7 +237,7 @@ class ReceiptAiExtractor @Inject constructor(
         const val TAG = "ReceiptAiExtractor"
         const val MIN_OCR_CHARS = 10
         val RECEIPT_JSON_SCHEMA = """
-            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","days_ago":number}]}
+            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","days_ago":number,"tags":[string],"note":string}]}
         """.trimIndent()
     }
 }

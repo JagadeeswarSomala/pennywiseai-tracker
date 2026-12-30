@@ -486,7 +486,7 @@ class NanoLlmServiceImpl @Inject constructor(
             4. Budgets or upcoming bills/subscriptions:
                {"tool":"${PennyWiseTools.PLANNING_STATUS}","arguments":{"kind":"budget|bills"}}
             5. Record new transaction(s):
-               {"tool":"${PennyWiseTools.ADD_TRANSACTIONS}","arguments":{"items":[{"amount":0,"merchant":"","category":"","type":"EXPENSE|INCOME","account":"","currency":"","days_ago":0}]}}
+               {"tool":"${PennyWiseTools.ADD_TRANSACTIONS}","arguments":{"items":[{"amount":0,"merchant":"","category":"","type":"EXPENSE|INCOME","account":"","currency":"","days_ago":0,"tags":[],"note":""}]}}
             6. Update an existing transaction:
                {"tool":"${PennyWiseTools.UPDATE_TRANSACTION}","arguments":{"merchant":"","amount":0,"daysAgo":-1,"newCategory":"","newMerchant":""}}
             7. Delete an existing transaction:
