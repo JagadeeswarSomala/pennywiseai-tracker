@@ -487,7 +487,9 @@ class NanoLlmServiceImpl @Inject constructor(
                {"tool":"${PennyWiseTools.PLANNING_STATUS}","arguments":{"kind":"budget|bills"}}
             5. Record new transaction(s):
                {"tool":"${PennyWiseTools.ADD_TRANSACTIONS}","arguments":{"items":[{"amount":0,"merchant":"","category":"","type":"EXPENSE|INCOME","account":"","currency":"","days_ago":0,"time":"","reference":"","tags":[],"note":""}]}}
+               - merchant (labeled "Where" in the app): shop, payee, or person name (if the user specifies where/merchant, put it here and NOT in note).
                - time: 24-hour HH:mm if stated (empty if absent). reference: UTR/UPI ref/order ID if stated (empty if absent).
+               - note: optional short description only if the user wants a note saved; empty "" if the user says no notes or only gave field values.
             6. Update an existing transaction:
                {"tool":"${PennyWiseTools.UPDATE_TRANSACTION}","arguments":{"merchant":"","amount":0,"daysAgo":-1,"newCategory":"","newMerchant":""}}
             7. Delete an existing transaction:

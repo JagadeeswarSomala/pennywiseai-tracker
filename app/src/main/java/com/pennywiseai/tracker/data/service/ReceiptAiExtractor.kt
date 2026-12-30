@@ -7,6 +7,8 @@ import com.local.nanobridge.coreai.internal.JsonExtractor
 import com.local.nanobridge.coreai.model.AiImage
 import com.local.nanobridge.coreai.model.AiResult
 import com.local.nanobridge.coreai.model.OcrLayoutMode
+import com.local.nanobridge.coreai.model.OcrScript
+import com.pennywiseai.tracker.data.preferences.UserPreferencesRepository
 import com.pennywiseai.tracker.data.repository.CategoryRepository
 import com.pennywiseai.tracker.data.repository.TagRepository
 import com.pennywiseai.tracker.domain.category.CategoryTaxonomyResolver
@@ -38,7 +40,8 @@ import javax.inject.Singleton
 class ReceiptAiExtractor @Inject constructor(
     private val localAiClient: LocalAiClient,
     private val categoryRepository: CategoryRepository,
-    private val tagRepository: TagRepository
+    private val tagRepository: TagRepository,
+    private val userPreferencesRepository: UserPreferencesRepository
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -60,9 +63,12 @@ class ReceiptAiExtractor @Inject constructor(
         val incomeCategories = visibleCategories.filter { it.isIncome }.map { it.name }
         val allCategories = (expenseCategories + incomeCategories).distinct()
         val existingTags = runCatching { tagRepository.observeAllTagNames().first() }.getOrDefault(emptyList())
+        val baseCurrency = runCatching { userPreferencesRepository.baseCurrency.first() }.getOrDefault("INR")
+        // Devanagari OCR v2 reads both Latin/digits and the ₹ glyph natively (Latin OCR often confuses ₹ with 7).
+        val ocrScript = if (baseCurrency.equals("INR", ignoreCase = true)) OcrScript.DEVANAGARI else OcrScript.LATIN
 
         // Step 1: fast on-device OCR (reads amounts and UPI IDs reliably)
-        val ocrText = when (val ocr = localAiClient.recognizeText(image, layoutMode = OcrLayoutMode.COMPACT_PIPE)) {
+        val ocrText = when (val ocr = localAiClient.recognizeText(image, script = ocrScript, layoutMode = OcrLayoutMode.COMPACT_PIPE)) {
             is AiResult.Success -> ocr.data.fullText.trim()
             is AiResult.Failure -> {
                 Log.w(TAG, "OCR failed (${ocr.error.code}): ${ocr.error.message}")
@@ -152,9 +158,11 @@ class ReceiptAiExtractor @Inject constructor(
             map["time"] = rawTime.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
             val rawRef = map["reference"]?.toString()?.trim().orEmpty()
             map["reference"] = rawRef.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
-            // Never copy raw OCR text into note; keep only an explicit user note or model-extracted short note.
-            val extractedNote = map["note"]?.toString()?.trim().orEmpty()
-            map["note"] = extractedNote.ifBlank { userNote.trim() }.takeIf { it.isNotBlank() }
+            // Respect the model's note decision: if it left note blank (e.g. user said "no notes"
+            // or only gave field overrides like where/merchant/category/tags), keep note empty.
+            val extractedNote = map["note"]?.toString()?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
+            map["note"] = extractedNote
             map
         }
 
@@ -164,7 +172,7 @@ class ReceiptAiExtractor @Inject constructor(
             latencyMs = latencyMs,
             rawOutput = rawJson,
             parsedTool = if (useMultimodal) "vision_extract" else "ocr_extract",
-            note = "items=${normalized.size}"
+            note = "script=${ocrScript.name} items=${normalized.size}"
         )
 
         Result.success(
@@ -184,7 +192,7 @@ class ReceiptAiExtractor @Inject constructor(
     ): String = buildString {
         appendLine("Extract the final paid or received transaction(s) from this receipt or payment screenshot.")
         appendLine("Prefer the final paid total rather than subtotal, tax, discount, or balance.")
-        appendLine("For merchant, use the shop, payee, or person name — not a payment app or bank name.")
+        appendLine("merchant (labeled \"Where\" in the app): shop, payee, or person name — not a payment app or bank name. If the user note specifies a where/merchant override, use it here and do NOT repeat it in note.")
         appendLine("Use type EXPENSE for money paid/sent, INCOME for money received/refund/cashback.")
         appendLine("account: bank name and/or last 4 digits of the account or card if visible (e.g. \"HDFC 1234\"). Leave empty if absent.")
         appendLine("currency: ISO currency code when shown or implied.")
@@ -192,7 +200,7 @@ class ReceiptAiExtractor @Inject constructor(
         appendLine("time: exact transaction time visible in 24-hour HH:mm format (e.g. 14:35). Leave empty if absent.")
         appendLine("reference: UTR, UPI ref no, transaction ID, or order ID if visible. Leave empty if absent.")
         appendLine("tags: extract any tags requested in the user note (matching existing tag spellings when close). Empty array [] if none.")
-        appendLine("note: short clean user-facing description from the user note only (do NOT copy raw OCR text, reference numbers, or timestamps). Empty string if none.")
+        appendLine("note: optional short description ONLY if the user wants a note saved. Leave empty \"\" if the user says no notes or only specifies field overrides (where/merchant, category, tags, account, date, time, reference). Never copy raw OCR text, reference numbers, timestamps, or field labels into note.")
         if (expenseCategories.isNotEmpty()) {
             appendLine("Allowed expense categories (exact names only): ${expenseCategories.joinToString(", ")}")
         }
