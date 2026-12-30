@@ -452,7 +452,7 @@ class ChatViewModel @Inject constructor(
                 // Run extraction from the persisted local file URI when saved, so temporary
                 // ACTION_SEND content:// read permissions never expire mid-extraction.
                 val extractionUri = receiptPath?.let { path ->
-                    android.net.Uri.fromFile(java.io.File(context.filesDir, path))
+                    receiptManager.storedReceiptFile(path)?.takeIf { it.exists() }?.let(Uri::fromFile)
                 } ?: imageUri
                 val extracted = receiptAiExtractor.extractTransactions(extractionUri, note)
                     .getOrElse { throw it }

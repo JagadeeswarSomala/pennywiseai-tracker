@@ -25,7 +25,19 @@ internal object BitmapLoader {
         }
 
         is AiImage.UriImage -> {
-            val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val file = image.uri.takeIf { it.scheme == "file" }?.path?.let { java.io.File(it) }
+            val bitmap = if (file != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val source = ImageDecoder.createSource(file)
+                    ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.isMutableRequired = false
+                    }
+                } else {
+                    BitmapFactory.decodeFile(file.absolutePath)
+                        ?: throw IOException("Unable to decode image file: ${file.absolutePath}")
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val source = ImageDecoder.createSource(context.contentResolver, image.uri)
                 ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE

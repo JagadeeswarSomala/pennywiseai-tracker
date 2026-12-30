@@ -285,7 +285,24 @@ internal class NanoPromptEngine(
 
     private fun AiImage.toImagePart(): ImagePart = when (this) {
         is AiImage.BitmapImage -> ImagePart(bitmap)
-        is AiImage.UriImage -> ImagePart(uri)
+        is AiImage.UriImage -> {
+            // AICore runs in a separate process and cannot open app-private file:// URIs.
+            val file = uri.takeIf { it.scheme == "file" }?.path?.let { java.io.File(it) }
+            if (file != null && file.exists()) {
+                val bitmap = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    val source = android.graphics.ImageDecoder.createSource(file)
+                    android.graphics.ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                        decoder.isMutableRequired = false
+                    }
+                } else {
+                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+                }
+                if (bitmap != null) ImagePart(bitmap) else ImagePart(uri)
+            } else {
+                ImagePart(uri)
+            }
+        }
         is AiImage.ByteArrayImage -> ImagePart(bytes)
     }
 
