@@ -39,9 +39,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pennywiseai.tracker.R
 import com.pennywiseai.tracker.data.database.entity.AccountBalanceEntity
 import com.pennywiseai.tracker.data.database.entity.BudgetImpactType
-import com.pennywiseai.tracker.data.database.entity.LoanDirection
 import com.pennywiseai.tracker.data.database.entity.TransactionGroupEntity
 import com.pennywiseai.tracker.data.database.entity.TransactionType
+import com.pennywiseai.tracker.data.model.LoanLinkMode
 import com.pennywiseai.tracker.data.receipt.ReceiptManager
 import com.pennywiseai.tracker.data.trip.tripClaiming
 import com.pennywiseai.tracker.domain.model.AccountType
@@ -345,8 +345,12 @@ fun TransactionTabContent(
             alreadyRecorded?.let { AlreadyRecordedNote(it) }
 
             // ── More details: time, notes, reference, tags, loan, budget impact, receipt ──
-            val loanSummary = uiState.loanDirection?.let { dir ->
-                val label = if (dir == LoanDirection.LENT) "Lent" else "Borrowed"
+            val loanSummary = uiState.loanDirection?.let { mode ->
+                val label = when (mode) {
+                    LoanLinkMode.LENT -> "Lent"
+                    LoanLinkMode.BORROWED -> "Borrowed"
+                    LoanLinkMode.REPAYMENT -> "Repay"
+                }
                 if (uiState.loanPerson.isNotBlank()) "$label · ${uiState.loanPerson.trim()}" else label
             }
             val filled = listOfNotNull(
@@ -413,14 +417,15 @@ fun TransactionTabContent(
                     val loanPeople by viewModel.loanPeople.collectAsStateWithLifecycle()
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         ConnectedChoiceRow(
-                            options = listOf<LoanDirection?>(null, LoanDirection.LENT, LoanDirection.BORROWED),
+                            options = listOf<LoanLinkMode?>(null, LoanLinkMode.LENT, LoanLinkMode.BORROWED, LoanLinkMode.REPAYMENT),
                             selected = uiState.loanDirection,
                             onSelect = viewModel::updateLoanDirection,
-                            label = { dir ->
-                                when (dir) {
-                                    null -> "No loan"
-                                    LoanDirection.LENT -> "Lent"
-                                    LoanDirection.BORROWED -> "Borrowed"
+                            label = { mode ->
+                                when (mode) {
+                                    null -> "None"
+                                    LoanLinkMode.LENT -> "Lent"
+                                    LoanLinkMode.BORROWED -> "Borrowed"
+                                    LoanLinkMode.REPAYMENT -> "Repay"
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()

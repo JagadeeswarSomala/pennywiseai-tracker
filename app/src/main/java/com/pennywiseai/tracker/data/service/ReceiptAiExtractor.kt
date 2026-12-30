@@ -224,15 +224,12 @@ class ReceiptAiExtractor @Inject constructor(
             val rawRef = map["reference"]?.toString()?.trim().orEmpty()
             map["reference"] = rawRef.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
             val rawLoanDir = map["loanDirection"]?.toString()?.trim()?.uppercase().orEmpty()
-            map["loanDirection"] = rawLoanDir.takeIf { it == "LENT" || it == "BORROWED" }
+            map["loanDirection"] = rawLoanDir.takeIf { it == "LENT" || it == "BORROWED" || it == "REPAYMENT" }
             val rawPerson = map["person"]?.toString()?.trim()
                 ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
             map["person"] = if (map["loanDirection"] != null) rawPerson else null
-            // Respect the model's note decision: if it left note blank (e.g. user said "no notes"
-            // or only gave field overrides like where/merchant/category/tags), keep note empty.
-            val extractedNote = map["note"]?.toString()?.trim()
-                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
-            map["note"] = extractedNote
+            // Populate note strictly when the user explicitly wrote "note:" / "notes:" in their message.
+            map["note"] = extractExplicitNote(userNote)
             map
         }
 
@@ -272,10 +269,10 @@ class ReceiptAiExtractor @Inject constructor(
         appendLine("date: exact transaction date visible in YYYY-MM-DD format (today is ${LocalDate.now()}). Leave empty if absent.")
         appendLine("time: exact transaction time visible in 24-hour HH:mm format (e.g. 14:35). Leave empty if absent.")
         appendLine("reference: UTR, UPI ref no, transaction ID, or order ID if visible. Leave empty if absent.")
-        appendLine("loanDirection: \"LENT\" if the user says they lent/gave money to a person to be returned, \"BORROWED\" if borrowed from a person, else \"NONE\".")
-        appendLine("person: name of the person for LENT or BORROWED (empty string if NONE).")
+        appendLine("loanDirection: \"REPAYMENT\" if the user says a loan/amount was repaid, returned, or paid back; \"LENT\" if they lent/gave money to a person to be returned; \"BORROWED\" if borrowed from a person; else \"NONE\".")
+        appendLine("person: name of the person for LENT, BORROWED, or REPAYMENT (empty string if NONE).")
         appendLine("tags: extract any tags requested in the user note (matching existing tag spellings when close). Empty array [] if none.")
-        appendLine("note: optional short description ONLY if the user wants a note saved. Leave empty \"\" if the user says no notes or only specifies field overrides (where/merchant, category, tags, account, date, time, reference). Never copy raw OCR text, reference numbers, timestamps, or field labels into note.")
+        appendLine("note: ONLY fill if the user explicitly writes \"note:\" or \"notes:\" followed by text. Otherwise leave empty \"\".")
         if (expenseCategories.isNotEmpty()) {
             appendLine("Allowed expense categories (exact names only): ${expenseCategories.joinToString(", ")}")
         }
@@ -390,11 +387,34 @@ class ReceiptAiExtractor @Inject constructor(
         return prefixMatches.singleOrNull() ?: cleaned
     }
 
+    /**
+     * Extracts text after an explicit "note:" or "notes:" label in the user's caption message.
+     * Stops at newlines, hashtags, or another inline field label so field overrides never leak into notes.
+     */
+    private fun extractExplicitNote(text: String): String? {
+        val match = EXPLICIT_NOTE_REGEX.find(text) ?: return null
+        val value = match.groupValues[1]
+            .replace(TRAILING_FIELD_LABEL_REGEX, "")
+            .trim()
+            .trimEnd(',', ';')
+            .trim()
+        return value.takeIf {
+            it.isNotEmpty() &&
+                !it.equals("none", ignoreCase = true) &&
+                !it.equals("no note", ignoreCase = true) &&
+                !it.equals("no notes", ignoreCase = true) &&
+                !it.equals("nil", ignoreCase = true) &&
+                !it.equals("null", ignoreCase = true)
+        }
+    }
+
     private companion object {
         const val TAG = "ReceiptAiExtractor"
         const val MIN_OCR_CHARS = 10
+        val EXPLICIT_NOTE_REGEX = Regex("(?i)\\bnotes?\\s*:\\s*([^\\n;#]+)")
+        val TRAILING_FIELD_LABEL_REGEX = Regex("(?i)\\s+(?:where|merchant|category|tags?|account|date|time|ref|reference|lent|borrowed|repay|repayment|person)\\s*:.*$")
         val RECEIPT_JSON_SCHEMA = """
-            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","time":"HH:mm","days_ago":number,"reference":string,"loanDirection":"NONE|LENT|BORROWED","person":string,"tags":[string],"note":string}]}
+            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","time":"HH:mm","days_ago":number,"reference":string,"loanDirection":"NONE|LENT|BORROWED|REPAYMENT","person":string,"tags":[string],"note":string}]}
         """.trimIndent()
     }
 }

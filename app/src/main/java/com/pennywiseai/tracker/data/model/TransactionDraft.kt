@@ -16,6 +16,9 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** How a transaction draft should link to PennyWise's loan ledger on save. */
+enum class LoanLinkMode { LENT, BORROWED, REPAYMENT }
+
 /**
  * A transaction the model proposed from a chat message (#170). Never saved by
  * itself — the user confirms it on a card first.
@@ -37,7 +40,7 @@ data class TransactionDraft(
     val note: String? = null,
     val time: LocalTime? = null,
     val reference: String? = null,
-    val loanDirection: LoanDirection? = null,
+    val loanDirection: LoanLinkMode? = null,
     val loanPerson: String? = null
 ) {
     companion object {
@@ -299,8 +302,9 @@ data class TransactionDraft(
             val reference = (args["reference"] as? String)?.trim()
                 ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
             val loanDirection = when ((args["loanDirection"] ?: args["loan_direction"])?.toString()?.trim()?.uppercase()) {
-                "LENT" -> LoanDirection.LENT
-                "BORROWED" -> LoanDirection.BORROWED
+                "LENT" -> LoanLinkMode.LENT
+                "BORROWED" -> LoanLinkMode.BORROWED
+                "REPAYMENT" -> LoanLinkMode.REPAYMENT
                 else -> null
             }
             val loanPerson = (args["person"] as? String)?.trim()

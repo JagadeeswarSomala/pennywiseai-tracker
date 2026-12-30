@@ -486,11 +486,11 @@ class NanoLlmServiceImpl @Inject constructor(
             4. Budgets or upcoming bills/subscriptions:
                {"tool":"${PennyWiseTools.PLANNING_STATUS}","arguments":{"kind":"budget|bills"}}
             5. Record new transaction(s):
-               {"tool":"${PennyWiseTools.ADD_TRANSACTIONS}","arguments":{"items":[{"amount":0,"merchant":"","category":"","type":"EXPENSE|INCOME","account":"","currency":"","days_ago":0,"time":"","reference":"","loanDirection":"NONE|LENT|BORROWED","person":"","tags":[],"note":""}]}}
+               {"tool":"${PennyWiseTools.ADD_TRANSACTIONS}","arguments":{"items":[{"amount":0,"merchant":"","category":"","type":"EXPENSE|INCOME","account":"","currency":"","days_ago":0,"time":"","reference":"","loanDirection":"NONE|LENT|BORROWED|REPAYMENT","person":"","tags":[],"note":""}]}}
                - merchant (labeled "Where" in the app): shop, payee, or person name (if the user specifies where/merchant, put it here and NOT in note).
-               - loanDirection: "LENT" if lent/given to a person to be returned, "BORROWED" if borrowed from a person, else "NONE". person: counterparty name when LENT/BORROWED.
+               - loanDirection: "REPAYMENT" if a loan/amount was repaid, returned, or paid back; "LENT" if lent/given to a person to be returned; "BORROWED" if borrowed from a person; else "NONE". person: counterparty name when LENT/BORROWED/REPAYMENT.
                - time: 24-hour HH:mm if stated (empty if absent). reference: UTR/UPI ref/order ID if stated (empty if absent).
-               - note: optional short description only if the user wants a note saved; empty "" if the user says no notes or only gave field values.
+               - note: ONLY fill if the user explicitly writes "note:" or "notes:" followed by text; otherwise empty "".
             6. Update an existing transaction:
                {"tool":"${PennyWiseTools.UPDATE_TRANSACTION}","arguments":{"merchant":"","amount":0,"daysAgo":-1,"newCategory":"","newMerchant":""}}
             7. Delete an existing transaction:

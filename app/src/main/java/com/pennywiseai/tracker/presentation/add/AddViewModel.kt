@@ -21,6 +21,7 @@ import com.pennywiseai.tracker.data.database.rules.MerchantSuggestion
 import com.pennywiseai.tracker.data.database.rules.MerchantSuggestions
 import com.pennywiseai.tracker.data.events.MascotMoments
 import com.pennywiseai.tracker.data.ledger.resolvedCurrency
+import com.pennywiseai.tracker.data.model.LoanLinkMode
 import com.pennywiseai.tracker.data.preferences.AccountOrderStore
 import com.pennywiseai.tracker.data.preferences.CurrencyPreferences
 import com.pennywiseai.tracker.data.preferences.LearnedSendersStore
@@ -138,8 +139,8 @@ class AddViewModel @Inject constructor(
     private val draftReceiptPath: String? = savedStateHandle.get<String>("receiptPath")
     private val draftReference: String? = savedStateHandle.get<String>("reference")
     private val draftTags: List<String> = savedStateHandle.get<List<String>>("tags").orEmpty()
-    private val draftLoanDirection: LoanDirection? = savedStateHandle.get<String>("loanDirection")
-        ?.let { name -> LoanDirection.entries.firstOrNull { it.name == name } }
+    private val draftLoanDirection: LoanLinkMode? = savedStateHandle.get<String>("loanDirection")
+        ?.let { name -> LoanLinkMode.entries.firstOrNull { it.name == name } }
     private val draftLoanPerson: String? = savedStateHandle.get<String>("loanPerson")
 
     // Transaction Tab State
@@ -1006,8 +1007,9 @@ class AddViewModel @Inject constructor(
                 bookedFromSuggestion(selectedAccount)
                 joinGroup(state.group, savedId)
                 linkLoan(
-                    direction = state.loanDirection,
+                    mode = state.loanDirection,
                     rawPerson = state.loanPerson,
+                    transactionType = state.transactionType,
                     transactionId = savedId,
                     amount = BigDecimal(state.amount),
                     currency = state.currency,
@@ -1017,7 +1019,7 @@ class AddViewModel @Inject constructor(
         }
     }
 
-    fun updateLoanDirection(direction: LoanDirection?) {
+    fun updateLoanDirection(direction: LoanLinkMode?) {
         _transactionUiState.update { current ->
             current.copy(
                 loanDirection = direction,
@@ -1031,16 +1033,32 @@ class AddViewModel @Inject constructor(
     }
 
     private suspend fun linkLoan(
-        direction: LoanDirection?,
+        mode: LoanLinkMode?,
         rawPerson: String,
+        transactionType: TransactionType,
         transactionId: Long,
         amount: BigDecimal,
         currency: String,
         note: String?
     ) {
-        val dir = direction ?: return
+        val linkMode = mode ?: return
         val person = rawPerson.trim().takeIf { it.isNotEmpty() } ?: return
         if (transactionId == -1L) return
+
+        if (linkMode == LoanLinkMode.REPAYMENT) {
+            val preferred = if (transactionType == TransactionType.INCOME) LoanDirection.LENT else LoanDirection.BORROWED
+            val fallback = if (preferred == LoanDirection.LENT) LoanDirection.BORROWED else LoanDirection.LENT
+            val target = loanRepository.findActiveLoanForPerson(person, preferred, currency)
+                ?.takeIf { it.remainingAmount.signum() > 0 }
+                ?: loanRepository.findActiveLoanForPerson(person, fallback, currency)
+                    ?.takeIf { it.remainingAmount.signum() > 0 }
+            if (target != null) {
+                loanRepository.recordRepayment(target.id, transactionId, amount, note)
+            }
+            return
+        }
+
+        val dir = if (linkMode == LoanLinkMode.LENT) LoanDirection.LENT else LoanDirection.BORROWED
         val opposite = if (dir == LoanDirection.LENT) LoanDirection.BORROWED else LoanDirection.LENT
         val oppositeLoan = loanRepository.findActiveLoanForPerson(person, opposite, currency)
             ?.takeIf { it.remainingAmount.signum() > 0 }
@@ -1365,7 +1383,7 @@ data class TransactionUiState(
     val scanned: Set<ScanField> = emptySet(),
     val budgetImpactType: BudgetImpactType? = null,
     val budgetCategory: String? = null,
-    val loanDirection: LoanDirection? = null,
+    val loanDirection: LoanLinkMode? = null,
     val loanPerson: String = ""
 ) {
     // The currency the amount is saved in: a transfer moves the FROM account's money.
