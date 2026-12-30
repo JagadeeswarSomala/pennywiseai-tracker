@@ -444,6 +444,7 @@ class AddViewModel @Inject constructor(
             }
             categoryChosen = sourceTransactionId != null ||
                 (draftCategory != null && draftCategory !in DEFAULT_CATEGORY_PLACEHOLDERS)
+            draftMerchant?.takeIf { it.isNotBlank() }?.let { merchantQuery.value = it }
             selectAccount(draftBankName, draftAccountLast4)
             selectToAccount(draftToBankName, draftToAccountLast4)
             refreshCategory()

@@ -20,7 +20,9 @@ import com.local.nanobridge.coreai.model.OcrScript
 import com.pennywiseai.tracker.data.preferences.UserPreferencesRepository
 import com.pennywiseai.tracker.data.repository.CategoryRepository
 import com.pennywiseai.tracker.data.repository.TagRepository
+import com.pennywiseai.tracker.data.repository.TransactionRepository
 import com.pennywiseai.tracker.domain.category.CategoryTaxonomyResolver
+import com.pennywiseai.tracker.domain.repository.RuleRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -53,7 +55,9 @@ class ReceiptAiExtractor @Inject constructor(
     private val localAiClient: LocalAiClient,
     private val categoryRepository: CategoryRepository,
     private val tagRepository: TagRepository,
-    private val userPreferencesRepository: UserPreferencesRepository
+    private val userPreferencesRepository: UserPreferencesRepository,
+    private val transactionRepository: TransactionRepository,
+    private val ruleRepository: RuleRepository
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -176,11 +180,18 @@ class ReceiptAiExtractor @Inject constructor(
             return@withContext Result.failure(IllegalStateException("Could not find any transaction details in the image."))
         }
 
-        // Step 3: snap categories & tags strictly onto canonical spellings,
+        // Step 3: snap categories, tags, and unambiguous merchant variants onto canonical spellings,
         // compute exact days_ago from extracted YYYY-MM-DD date, and keep notes clean
         val today = LocalDate.now()
+        val profileId = runCatching { userPreferencesRepository.selectedProfileId.first() }.getOrNull()
+        val existingMerchants = runCatching { transactionRepository.getMerchantsInProfile(profileId) }.getOrDefault(emptyList())
+        val merchantAliases = runCatching { ruleRepository.getMerchantAliases() }.getOrDefault(emptyMap())
         val normalized = parsedItems.map { item ->
             val map = item.toMutableMap()
+            val rawMerchant = map["merchant"]?.toString()?.trim().orEmpty()
+            if (rawMerchant.isNotEmpty()) {
+                map["merchant"] = resolveMerchant(rawMerchant, existingMerchants, merchantAliases)
+            }
             val isIncome = map["type"]?.toString()?.equals("INCOME", ignoreCase = true) == true
             val allowed = if (isIncome && incomeCategories.isNotEmpty()) incomeCategories
             else expenseCategories.ifEmpty { allCategories }
@@ -346,6 +357,37 @@ class ReceiptAiExtractor @Inject constructor(
         } finally {
             if (!sourceBitmap.isRecycled) sourceBitmap.recycle()
         }
+    }
+
+    /**
+     * Snaps an extracted merchant name onto an existing canonical merchant only on
+     * high-confidence matches:
+     * 1. User-defined merchant alias rule (case-insensitive)
+     * 2. Exact case-insensitive match against existing merchants
+     * 3. Unambiguous long prefix/truncation match (>= 12 normalized chars, single candidate)
+     */
+    private fun resolveMerchant(
+        raw: String,
+        existing: List<String>,
+        aliases: Map<String, String>
+    ): String {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return raw
+
+        aliases.entries.firstOrNull { it.key.equals(cleaned, ignoreCase = true) }?.value?.let { return it }
+
+        val exact = existing.firstOrNull { it.equals(cleaned, ignoreCase = true) }
+        if (exact != null) return exact
+
+        val norm = { s: String -> s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim() }
+        val target = norm(cleaned)
+        if (target.length < 12) return cleaned
+
+        val prefixMatches = existing.filter { candidate ->
+            val cand = norm(candidate)
+            cand.length >= 12 && (cand.startsWith(target) || target.startsWith(cand))
+        }.distinct()
+        return prefixMatches.singleOrNull() ?: cleaned
     }
 
     private companion object {
