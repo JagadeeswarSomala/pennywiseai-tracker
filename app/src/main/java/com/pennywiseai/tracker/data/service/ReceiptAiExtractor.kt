@@ -147,6 +147,11 @@ class ReceiptAiExtractor @Inject constructor(
                 existingTags = existingTags,
                 allowNewTags = true
             )
+            // Preserve extracted time and reference in their dedicated fields (never dump into note).
+            val rawTime = map["time"]?.toString()?.trim().orEmpty()
+            map["time"] = rawTime.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val rawRef = map["reference"]?.toString()?.trim().orEmpty()
+            map["reference"] = rawRef.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
             // Never copy raw OCR text into note; keep only an explicit user note or model-extracted short note.
             val extractedNote = map["note"]?.toString()?.trim().orEmpty()
             map["note"] = extractedNote.ifBlank { userNote.trim() }.takeIf { it.isNotBlank() }
@@ -181,8 +186,11 @@ class ReceiptAiExtractor @Inject constructor(
         appendLine("Prefer the final paid total rather than subtotal, tax, discount, or balance.")
         appendLine("For merchant, use the shop, payee, or person name — not a payment app or bank name.")
         appendLine("Use type EXPENSE for money paid/sent, INCOME for money received/refund/cashback.")
-        appendLine("Use currency ISO code when shown or implied.")
-        appendLine("date: extract the exact transaction date visible in YYYY-MM-DD format (today is ${LocalDate.now()}). Leave empty if absent.")
+        appendLine("account: bank name and/or last 4 digits of the account or card if visible (e.g. \"HDFC 1234\"). Leave empty if absent.")
+        appendLine("currency: ISO currency code when shown or implied.")
+        appendLine("date: exact transaction date visible in YYYY-MM-DD format (today is ${LocalDate.now()}). Leave empty if absent.")
+        appendLine("time: exact transaction time visible in 24-hour HH:mm format (e.g. 14:35). Leave empty if absent.")
+        appendLine("reference: UTR, UPI ref no, transaction ID, or order ID if visible. Leave empty if absent.")
         appendLine("tags: extract any tags requested in the user note (matching existing tag spellings when close). Empty array [] if none.")
         appendLine("note: short clean user-facing description from the user note only (do NOT copy raw OCR text, reference numbers, or timestamps). Empty string if none.")
         if (expenseCategories.isNotEmpty()) {
@@ -237,7 +245,7 @@ class ReceiptAiExtractor @Inject constructor(
         const val TAG = "ReceiptAiExtractor"
         const val MIN_OCR_CHARS = 10
         val RECEIPT_JSON_SCHEMA = """
-            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","days_ago":number,"tags":[string],"note":string}]}
+            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","time":"HH:mm","days_ago":number,"reference":string,"tags":[string],"note":string}]}
         """.trimIndent()
     }
 }

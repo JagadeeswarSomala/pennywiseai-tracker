@@ -174,8 +174,9 @@ class AddTransactionUseCase @Inject constructor(
         drafts: List<TransactionDraft>,
         receiptPath: String? = null
     ) = database.withTransaction {
-        val time = LocalTime.now()
+        val defaultTime = LocalTime.now()
         drafts.forEachIndexed { index, draft ->
+            val time = draft.time ?: defaultTime
             val id = insert(
                 amount = draft.amount,
                 merchant = draft.merchant,
@@ -184,6 +185,7 @@ class AddTransactionUseCase @Inject constructor(
                 // Identical rows need their own hash. The nanos give them one and can't change the day.
                 date = draft.date.atTime(time.withNano(index)),
                 notes = draft.note?.trim().orEmpty(),
+                reference = draft.reference,
                 tags = draft.tags,
                 bankName = draft.bankName,
                 accountLast4 = draft.accountLast4,

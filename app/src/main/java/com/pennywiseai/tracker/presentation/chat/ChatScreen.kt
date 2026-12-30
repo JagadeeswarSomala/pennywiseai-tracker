@@ -138,6 +138,16 @@ fun ChatScreen(
         }
         viewModel.takeChatDraft(draft)
     }
+    // Open the full AddTransaction editor directly when AI proposes a single transaction,
+    // so every extracted field (time, tags, reference, account, receipt) can be reviewed,
+    // edited, and saved in one place. Multi-row proposals stay on the inline review card.
+    LaunchedEffect(pendingAction) {
+        val action = pendingAction as? com.pennywiseai.tracker.data.model.PendingChatAction.Add ?: return@LaunchedEffect
+        val only = action.rows.singleOrNull()?.draft ?: return@LaunchedEffect
+        if (isConfirming) return@LaunchedEffect
+        viewModel.dismissPendingAction()
+        onOpenFullEditor(only, action.receiptPath)
+    }
     // The mic stops with the screen; words already heard stay in the box.
     androidx.lifecycle.compose.LifecycleStartEffect(voice) {
         onStopOrDispose {

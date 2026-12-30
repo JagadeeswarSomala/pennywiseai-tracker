@@ -517,7 +517,8 @@ class LlmRepository @Inject constructor(
                     context.getString(R.string.chat_reply_add_many)
                 } else {
                     val line = amountLine(only.amount, only.currency, only.type, only.merchant)
-                    context.getString(R.string.chat_reply_add, "$line · ${only.category} · ${only.accountLabel} · ${only.date.format(DAY_MONTH)}")
+                    val whenText = only.date.format(DAY_MONTH) + (only.time?.let { " ${it.toString().take(5)}" }.orEmpty())
+                    context.getString(R.string.chat_reply_add, "$line · ${only.category} · ${only.accountLabel} · $whenText")
                 }
             )
             if (drafts.size > rows.size) add(context.getString(R.string.chat_reply_too_many, TransactionDraft.MAX_ROWS))

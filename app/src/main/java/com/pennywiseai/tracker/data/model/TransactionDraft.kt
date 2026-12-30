@@ -11,6 +11,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * A transaction the model proposed from a chat message (#170). Never saved by
@@ -30,7 +33,9 @@ data class TransactionDraft(
     /** False when the message doesn't contain [amount]: the card asks the user to check it. */
     val amountInMessage: Boolean,
     val tags: List<String> = emptyList(),
-    val note: String? = null
+    val note: String? = null,
+    val time: LocalTime? = null,
+    val reference: String? = null
 ) {
     companion object {
         // Whole words, so "مراتب" isn't "راتب" and Milan's "मिलान" isn't "मिला". Arabic keeps its
@@ -287,6 +292,9 @@ data class TransactionDraft(
                 is String -> t.split(',').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }
                 else -> emptyList()
             }.distinct()
+            val parsedTime = parseTime(args["time"])
+            val reference = (args["reference"] as? String)?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
             return TransactionDraft(
                 amount = amount,
                 currency = currency,
@@ -304,8 +312,35 @@ data class TransactionDraft(
                 sourceText = sourceText,
                 amountInMessage = ChatMessageFacts.statesAmount(sourceText, amount),
                 tags = rawTags,
-                note = cleanNote
+                note = cleanNote,
+                time = parsedTime,
+                reference = reference
             )
+        }
+
+        private val TIME_FORMATTERS = listOf(
+            DateTimeFormatter.ofPattern("H:mm"),
+            DateTimeFormatter.ofPattern("H:mm:ss"),
+            DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH),
+            DateTimeFormatter.ofPattern("h:mm:ss a", Locale.ENGLISH),
+            DateTimeFormatter.ofPattern("h:mma", Locale.ENGLISH),
+            DateTimeFormatter.ofPattern("h:mm:ssa", Locale.ENGLISH),
+        )
+
+        /** Parses a clock time extracted by the model or OCR (24h or 12h AM/PM), or null if absent/invalid. */
+        internal fun parseTime(raw: Any?): LocalTime? {
+            val text = raw?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val normalized = text
+                .replace(Regex("(?i)\\b([ap])\\.?m\\.?\\b"), "$1M")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (normalized.equals("null", ignoreCase = true) || normalized.equals("none", ignoreCase = true)) {
+                return null
+            }
+            for (fmt in TIME_FORMATTERS) {
+                runCatching { LocalTime.parse(normalized, fmt) }.getOrNull()?.let { return it }
+            }
+            return runCatching { LocalTime.parse(normalized) }.getOrNull()
         }
     }
 }

@@ -708,6 +708,8 @@ fun MainScreen(
                             }
                         },
                         onOpenFullEditor = { draft, receiptPath ->
+                            val dateTime = draft.time?.let { draft.date.atTime(it) }
+                                ?: draft.date.atTime(java.time.LocalTime.now())
                             openRoot(
                                 AddTransaction(
                                     amount = draft.amount.stripTrailingZeros().toPlainString(),
@@ -717,9 +719,11 @@ fun MainScreen(
                                     accountLast4 = draft.accountLast4,
                                     currency = draft.currency,
                                     type = draft.type.name,
-                                    dateTime = draft.date.atStartOfDay().toString(),
+                                    dateTime = dateTime.toString(),
                                     note = draft.note,
-                                    receiptPath = receiptPath
+                                    receiptPath = receiptPath,
+                                    reference = draft.reference,
+                                    tags = draft.tags
                                 )
                             )
                         }

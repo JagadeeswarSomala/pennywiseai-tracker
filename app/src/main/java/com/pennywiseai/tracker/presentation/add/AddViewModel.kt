@@ -128,6 +128,8 @@ class AddViewModel @Inject constructor(
     private val unrecognizedSmsId: Long? = savedStateHandle.get<Long>("unrecognizedSmsId")
     private val draftNote: String? = savedStateHandle.get<String>("note")
     private val draftReceiptPath: String? = savedStateHandle.get<String>("receiptPath")
+    private val draftReference: String? = savedStateHandle.get<String>("reference")
+    private val draftTags: List<String> = savedStateHandle.get<List<String>>("tags").orEmpty()
 
     // Transaction Tab State
     private val _transactionUiState = MutableStateFlow(TransactionUiState())
@@ -400,6 +402,8 @@ class AddViewModel @Inject constructor(
                     currency = draftCurrency ?: it.currency,
                     date = draftDateTime ?: it.date,
                     notes = draftNote ?: it.notes,
+                    reference = draftReference ?: it.reference,
+                    tags = draftTags.ifEmpty { it.tags },
                     receiptUri = draftReceiptPath?.let { path ->
                         receiptManager.storedReceiptFile(path)?.takeIf { it.exists() }?.let(android.net.Uri::fromFile)
                     } ?: it.receiptUri,
