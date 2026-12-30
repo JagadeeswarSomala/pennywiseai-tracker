@@ -69,6 +69,7 @@ class AddViewModelDraftTest {
                 mascotMoments = mockk(relaxed = true),
                 ruleRepository = mockk(relaxed = true),
                 ruleEngine = RuleEngine(),
+                loanRepository = mockk(relaxed = true),
                 savedStateHandle = SavedStateHandle(mapOf("type" to type.name, *draft)),
             )
             try {

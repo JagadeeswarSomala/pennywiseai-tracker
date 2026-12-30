@@ -2,6 +2,7 @@ package com.pennywiseai.tracker.data.model
 
 import com.pennywiseai.tracker.data.database.entity.AccountBalanceEntity
 import com.pennywiseai.tracker.data.database.entity.CategoryEntity
+import com.pennywiseai.tracker.data.database.entity.LoanDirection
 import com.pennywiseai.tracker.data.database.entity.TransactionType
 import com.pennywiseai.tracker.data.service.PennyWiseTools
 import kotlinx.serialization.json.Json
@@ -35,7 +36,9 @@ data class TransactionDraft(
     val tags: List<String> = emptyList(),
     val note: String? = null,
     val time: LocalTime? = null,
-    val reference: String? = null
+    val reference: String? = null,
+    val loanDirection: LoanDirection? = null,
+    val loanPerson: String? = null
 ) {
     companion object {
         // Whole words, so "مراتب" isn't "راتب" and Milan's "मिलान" isn't "मिला". Arabic keeps its
@@ -295,6 +298,13 @@ data class TransactionDraft(
             val parsedTime = parseTime(args["time"])
             val reference = (args["reference"] as? String)?.trim()
                 ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
+            val loanDirection = when ((args["loanDirection"] ?: args["loan_direction"])?.toString()?.trim()?.uppercase()) {
+                "LENT" -> LoanDirection.LENT
+                "BORROWED" -> LoanDirection.BORROWED
+                else -> null
+            }
+            val loanPerson = (args["person"] as? String)?.trim()
+                ?.takeIf { loanDirection != null && it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
             return TransactionDraft(
                 amount = amount,
                 currency = currency,
@@ -314,7 +324,9 @@ data class TransactionDraft(
                 tags = rawTags,
                 note = cleanNote,
                 time = parsedTime,
-                reference = reference
+                reference = reference,
+                loanDirection = loanDirection,
+                loanPerson = loanPerson
             )
         }
 

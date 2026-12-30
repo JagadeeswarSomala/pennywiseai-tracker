@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pennywiseai.tracker.R
 import com.pennywiseai.tracker.data.database.entity.AccountBalanceEntity
 import com.pennywiseai.tracker.data.database.entity.BudgetImpactType
+import com.pennywiseai.tracker.data.database.entity.LoanDirection
 import com.pennywiseai.tracker.data.database.entity.TransactionGroupEntity
 import com.pennywiseai.tracker.data.database.entity.TransactionType
 import com.pennywiseai.tracker.data.receipt.ReceiptManager
@@ -343,8 +344,13 @@ fun TransactionTabContent(
 
             alreadyRecorded?.let { AlreadyRecordedNote(it) }
 
-            // ── More details: time, notes, reference, tags, budget impact, receipt ──
+            // ── More details: time, notes, reference, tags, loan, budget impact, receipt ──
+            val loanSummary = uiState.loanDirection?.let { dir ->
+                val label = if (dir == LoanDirection.LENT) "Lent" else "Borrowed"
+                if (uiState.loanPerson.isNotBlank()) "$label · ${uiState.loanPerson.trim()}" else label
+            }
             val filled = listOfNotNull(
+                loanSummary,
                 stringResource(R.string.add_detail_notes).takeIf { uiState.notes.isNotBlank() },
                 stringResource(R.string.add_detail_reference).takeIf { uiState.reference.isNotBlank() },
                 "${stringResource(R.string.add_detail_tags)} (${uiState.tags.size})".takeIf { uiState.tags.isNotEmpty() },
@@ -403,6 +409,52 @@ fun TransactionTabContent(
                     onAddTag = viewModel::addTransactionTag,
                     onRemoveTag = viewModel::removeTransactionTag
                 )
+                if (!isTransfer) {
+                    val loanPeople by viewModel.loanPeople.collectAsStateWithLifecycle()
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        ConnectedChoiceRow(
+                            options = listOf<LoanDirection?>(null, LoanDirection.LENT, LoanDirection.BORROWED),
+                            selected = uiState.loanDirection,
+                            onSelect = viewModel::updateLoanDirection,
+                            label = { dir ->
+                                when (dir) {
+                                    null -> "No loan"
+                                    LoanDirection.LENT -> "Lent"
+                                    LoanDirection.BORROWED -> "Borrowed"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (uiState.loanDirection != null) {
+                            TextField(
+                                state = rememberSyncedTextFieldState(uiState.loanPerson, viewModel::updateLoanPerson),
+                                label = { Text("Person") },
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                modifier = Modifier.fillMaxWidth(),
+                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                shape = RoundedField.shape,
+                                colors = RoundedField.colors()
+                            )
+                            val matchingPeople = loanPeople.filter {
+                                uiState.loanPerson.isBlank() || it.contains(uiState.loanPerson.trim(), ignoreCase = true)
+                            }.take(6)
+                            if (matchingPeople.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                                ) {
+                                    matchingPeople.forEach { person ->
+                                        FilterChip(
+                                            selected = uiState.loanPerson.equals(person, ignoreCase = true),
+                                            onClick = { viewModel.updateLoanPerson(person) },
+                                            label = { Text(person) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (uiState.transactionType == TransactionType.INCOME) {
                     val activeBudgetCategories by viewModel.activeBudgetCategories.collectAsStateWithLifecycle()
                     val refundCategories by viewModel.refundCategories.collectAsStateWithLifecycle()

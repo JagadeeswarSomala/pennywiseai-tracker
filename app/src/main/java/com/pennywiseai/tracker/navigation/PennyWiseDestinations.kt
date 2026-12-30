@@ -122,6 +122,9 @@ data class AddTransaction(
     // Reference number (UTR / UPI ref / order ID) and tags extracted by AI chat/OCR.
     val reference: String? = null,
     val tags: List<String> = emptyList(),
+    // Optional loan link ("LENT" / "BORROWED") and counterparty name extracted by AI chat/OCR.
+    val loanDirection: String? = null,
+    val loanPerson: String? = null,
     // Bills' "+" opens the Subscription form directly.
     val form: AddForm = AddForm.TRANSACTION,
     // Unique per open, so two Add screens on the stack never share one ViewModel/draft

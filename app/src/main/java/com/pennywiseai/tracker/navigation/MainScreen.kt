@@ -723,7 +723,9 @@ fun MainScreen(
                                     note = draft.note,
                                     receiptPath = receiptPath,
                                     reference = draft.reference,
-                                    tags = draft.tags
+                                    tags = draft.tags,
+                                    loanDirection = draft.loanDirection?.name,
+                                    loanPerson = draft.loanPerson
                                 )
                             )
                         }

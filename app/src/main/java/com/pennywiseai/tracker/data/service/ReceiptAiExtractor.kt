@@ -158,6 +158,11 @@ class ReceiptAiExtractor @Inject constructor(
             map["time"] = rawTime.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
             val rawRef = map["reference"]?.toString()?.trim().orEmpty()
             map["reference"] = rawRef.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val rawLoanDir = map["loanDirection"]?.toString()?.trim()?.uppercase().orEmpty()
+            map["loanDirection"] = rawLoanDir.takeIf { it == "LENT" || it == "BORROWED" }
+            val rawPerson = map["person"]?.toString()?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
+            map["person"] = if (map["loanDirection"] != null) rawPerson else null
             // Respect the model's note decision: if it left note blank (e.g. user said "no notes"
             // or only gave field overrides like where/merchant/category/tags), keep note empty.
             val extractedNote = map["note"]?.toString()?.trim()
@@ -199,6 +204,8 @@ class ReceiptAiExtractor @Inject constructor(
         appendLine("date: exact transaction date visible in YYYY-MM-DD format (today is ${LocalDate.now()}). Leave empty if absent.")
         appendLine("time: exact transaction time visible in 24-hour HH:mm format (e.g. 14:35). Leave empty if absent.")
         appendLine("reference: UTR, UPI ref no, transaction ID, or order ID if visible. Leave empty if absent.")
+        appendLine("loanDirection: \"LENT\" if the user says they lent/gave money to a person to be returned, \"BORROWED\" if borrowed from a person, else \"NONE\".")
+        appendLine("person: name of the person for LENT or BORROWED (empty string if NONE).")
         appendLine("tags: extract any tags requested in the user note (matching existing tag spellings when close). Empty array [] if none.")
         appendLine("note: optional short description ONLY if the user wants a note saved. Leave empty \"\" if the user says no notes or only specifies field overrides (where/merchant, category, tags, account, date, time, reference). Never copy raw OCR text, reference numbers, timestamps, or field labels into note.")
         if (expenseCategories.isNotEmpty()) {
@@ -253,7 +260,7 @@ class ReceiptAiExtractor @Inject constructor(
         const val TAG = "ReceiptAiExtractor"
         const val MIN_OCR_CHARS = 10
         val RECEIPT_JSON_SCHEMA = """
-            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","time":"HH:mm","days_ago":number,"reference":string,"tags":[string],"note":string}]}
+            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","time":"HH:mm","days_ago":number,"reference":string,"loanDirection":"NONE|LENT|BORROWED","person":string,"tags":[string],"note":string}]}
         """.trimIndent()
     }
 }

@@ -13,6 +13,7 @@ import com.pennywiseai.tracker.core.DefaultDispatcher
 import com.pennywiseai.tracker.data.database.entity.AccountBalanceEntity
 import com.pennywiseai.tracker.data.database.entity.BudgetImpactType
 import com.pennywiseai.tracker.data.database.entity.BuiltinCategoryNames
+import com.pennywiseai.tracker.data.database.entity.LoanDirection
 import com.pennywiseai.tracker.data.database.entity.TransactionEntity
 import com.pennywiseai.tracker.data.database.entity.TransactionGroupEntity
 import com.pennywiseai.tracker.data.database.entity.TransactionType
@@ -31,6 +32,7 @@ import com.pennywiseai.tracker.data.repository.AccountBalanceRepository
 import com.pennywiseai.tracker.data.repository.AddForPick
 import com.pennywiseai.tracker.data.repository.BudgetGroupRepository
 import com.pennywiseai.tracker.data.repository.CategoryRepository
+import com.pennywiseai.tracker.data.repository.LoanRepository
 import com.pennywiseai.tracker.data.repository.MerchantMappingRepository
 import com.pennywiseai.tracker.data.repository.TagRepository
 import com.pennywiseai.tracker.data.repository.TransactionGroupRepository
@@ -84,6 +86,7 @@ class AddViewModel @Inject constructor(
     private val mascotMoments: MascotMoments,
     private val ruleRepository: RuleRepository,
     private val ruleEngine: RuleEngine,
+    private val loanRepository: LoanRepository,
     savedStateHandle: SavedStateHandle,
     // Reads the receipt's text off the main thread.
     @DefaultDispatcher private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
@@ -91,6 +94,11 @@ class AddViewModel @Inject constructor(
 
     /** All known tag names for autocomplete in the add form. */
     val allTagNames: StateFlow<List<String>> = tagRepository.observeAllTagNames()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Known loan counterparty names for quick picking under More details. */
+    val loanPeople: StateFlow<List<String>> = loanRepository.getAllLoans()
+        .map { loans -> loans.map { it.personName.trim() }.filter { it.isNotEmpty() }.distinct().sorted() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Every account in the currency it really holds: an SMS account at a non-INR bank can still
@@ -130,6 +138,9 @@ class AddViewModel @Inject constructor(
     private val draftReceiptPath: String? = savedStateHandle.get<String>("receiptPath")
     private val draftReference: String? = savedStateHandle.get<String>("reference")
     private val draftTags: List<String> = savedStateHandle.get<List<String>>("tags").orEmpty()
+    private val draftLoanDirection: LoanDirection? = savedStateHandle.get<String>("loanDirection")
+        ?.let { name -> LoanDirection.entries.firstOrNull { it.name == name } }
+    private val draftLoanPerson: String? = savedStateHandle.get<String>("loanPerson")
 
     // Transaction Tab State
     private val _transactionUiState = MutableStateFlow(TransactionUiState())
@@ -404,6 +415,8 @@ class AddViewModel @Inject constructor(
                     notes = draftNote ?: it.notes,
                     reference = draftReference ?: it.reference,
                     tags = draftTags.ifEmpty { it.tags },
+                    loanDirection = draftLoanDirection ?: it.loanDirection,
+                    loanPerson = draftLoanPerson ?: it.loanPerson,
                     receiptUri = draftReceiptPath?.let { path ->
                         receiptManager.storedReceiptFile(path)?.takeIf { it.exists() }?.let(android.net.Uri::fromFile)
                     } ?: it.receiptUri,
@@ -991,7 +1004,49 @@ class AddViewModel @Inject constructor(
             onTransactionOutcome(outcome, R.string.add_error_save_transaction, onSuccess) {
                 bookedFromSuggestion(selectedAccount)
                 joinGroup(state.group, savedId)
+                linkLoan(
+                    direction = state.loanDirection,
+                    rawPerson = state.loanPerson,
+                    transactionId = savedId,
+                    amount = BigDecimal(state.amount),
+                    currency = state.currency,
+                    note = state.notes.takeIf { it.isNotBlank() }
+                )
             }
+        }
+    }
+
+    fun updateLoanDirection(direction: LoanDirection?) {
+        _transactionUiState.update { current ->
+            current.copy(
+                loanDirection = direction,
+                loanPerson = if (direction == null) "" else current.loanPerson
+            )
+        }
+    }
+
+    fun updateLoanPerson(person: String) {
+        _transactionUiState.update { it.copy(loanPerson = person) }
+    }
+
+    private suspend fun linkLoan(
+        direction: LoanDirection?,
+        rawPerson: String,
+        transactionId: Long,
+        amount: BigDecimal,
+        currency: String,
+        note: String?
+    ) {
+        val dir = direction ?: return
+        val person = rawPerson.trim().takeIf { it.isNotEmpty() } ?: return
+        if (transactionId == -1L) return
+        val opposite = if (dir == LoanDirection.LENT) LoanDirection.BORROWED else LoanDirection.LENT
+        val oppositeLoan = loanRepository.findActiveLoanForPerson(person, opposite, currency)
+            ?.takeIf { it.remainingAmount.signum() > 0 }
+        if (oppositeLoan != null) {
+            loanRepository.recordRepayment(oppositeLoan.id, transactionId, amount, note)
+        } else {
+            loanRepository.lendToPerson(person, dir, amount, currency, note, transactionId)
         }
     }
 
@@ -1308,7 +1363,9 @@ data class TransactionUiState(
     // The fields holding what the last scan read: a scan of another photo may replace them.
     val scanned: Set<ScanField> = emptySet(),
     val budgetImpactType: BudgetImpactType? = null,
-    val budgetCategory: String? = null
+    val budgetCategory: String? = null,
+    val loanDirection: LoanDirection? = null,
+    val loanPerson: String = ""
 ) {
     // The currency the amount is saved in: a transfer moves the FROM account's money.
     val entryCurrency: String
@@ -1394,7 +1451,7 @@ data class SubscriptionUiState(
 
 /** The fields that hold the user's typing (or a receipt), not the ones a form fills by itself. */
 private fun typed(t: TransactionUiState, s: SubscriptionUiState): List<Any?> = listOf(
-    t.amount, t.merchant, t.notes, t.reference, t.tags, t.group, t.receiptUri,
+    t.amount, t.merchant, t.notes, t.reference, t.tags, t.group, t.receiptUri, t.loanDirection, t.loanPerson,
     s.serviceName, s.amount, s.notes, s.totalPayments, s.paymentsMade
 )
 

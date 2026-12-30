@@ -111,6 +111,7 @@ class AddViewModelReceiptScanTest {
                     coEvery { getMerchantAliases() } returns emptyMap()
                 },
                 ruleEngine = RuleEngine(),
+                loanRepository = mockk(relaxed = true),
                 savedStateHandle = SavedStateHandle(draft),
                 defaultDispatcher = dispatcher,
             )
