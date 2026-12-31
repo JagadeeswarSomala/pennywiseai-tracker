@@ -43,11 +43,19 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Extracts structured transaction drafts (including exact date, tags, and clean note)
- * from a receipt photo or UPI screenshot using a two-step hybrid pipeline:
- * 1. On-device ML Kit OCR (`OcrEngine`) for exact digits, dates, amounts, and merchant text.
- * 2. Gemini Nano (`LocalAiClient.extractJson`) mapping OCR + user note onto PennyWise's
- *    closed category taxonomy and existing tags — falling back to multimodal image input if OCR is sparse.
+ * Extracts structured transaction drafts from a receipt photo or UPI screenshot
+ * using two structurally separated Gemini Nano calls:
+ *
+ * 1. **Receipt facts** (OCR text or Vision image ONLY): extracts observable fields
+ *    (`amount`, `merchant`, `category`, `type`, `account`, `currency`, `date`, `time`, `reference`).
+ *    `loanDirection`, `person`, `tags`, and `note` are NOT in this schema, so the model
+ *    cannot hallucinate loans, repayments, tags, or notes from receipt text.
+ * 2. **User overrides** (user caption ONLY, runs only when non-blank, zero OCR noise):
+ *    extracts whatever overrides the user explicitly asked for (`merchant`, `category`,
+ *    `type`, `account`, `date`, `time`, `reference`, `loanDirection`, `person`, `tags`, `note`).
+ *
+ * Finally, the two are merged deterministically (user overrides win when provided)
+ * and snapped onto PennyWise's canonical categories, tags, and unambiguous merchants.
  */
 @Singleton
 class ReceiptAiExtractor @Inject constructor(
@@ -84,7 +92,7 @@ class ReceiptAiExtractor @Inject constructor(
         // Devanagari OCR v2 reads both Latin/digits and the ₹ glyph natively (Latin OCR often confuses ₹ with 7).
         val ocrScript = if (baseCurrency.equals("INR", ignoreCase = true)) OcrScript.DEVANAGARI else OcrScript.LATIN
 
-        // Step 1: optional ML Kit OCR (skipped completely in direct Vision mode)
+        // Pass 1a: optional ML Kit OCR (skipped completely in direct Vision mode)
         val ocrText = if (preferVision) {
             ""
         } else {
@@ -103,24 +111,24 @@ class ReceiptAiExtractor @Inject constructor(
             useMultimodal -> "vision_fallback"
             else -> "ocr_extract"
         }
-        val instructions = buildInstructions(expenseCategories, incomeCategories, existingTags, userNote)
+        val receiptInstructions = buildReceiptInstructions(expenseCategories, incomeCategories)
 
-        // Step 2: Gemini Nano structured JSON extraction
+        // Pass 1b: extract observable receipt facts ONLY (no user message mixed in)
         val startNs = System.nanoTime()
         var rawResult = if (!useMultimodal) {
             localAiClient.extractJson(
                 input = ocrText,
-                jsonSchema = RECEIPT_JSON_SCHEMA,
-                extraInstructions = instructions
+                jsonSchema = RECEIPT_FACTS_SCHEMA,
+                extraInstructions = receiptInstructions
             )
         } else {
             if (!preferVision) {
                 Log.d(TAG, "OCR text sparse (${ocrText.length} chars); falling back to multimodal Gemini Nano")
             }
             localAiClient.extractJson(
-                input = userNote.ifBlank { "Extract the payment transaction(s) visible in this image." },
-                jsonSchema = RECEIPT_JSON_SCHEMA,
-                extraInstructions = instructions,
+                input = "Extract the payment transaction(s) visible in this image.",
+                jsonSchema = RECEIPT_FACTS_SCHEMA,
+                extraInstructions = receiptInstructions,
                 images = listOf(image)
             )
         }
@@ -139,9 +147,9 @@ class ReceiptAiExtractor @Inject constructor(
                 try {
                     Log.d(TAG, "Color Vision failed ($firstReason); retrying with grayscale bitmap")
                     rawResult = localAiClient.extractJson(
-                        input = userNote.ifBlank { "Extract the payment transaction(s) visible in this image." },
-                        jsonSchema = RECEIPT_JSON_SCHEMA,
-                        extraInstructions = instructions,
+                        input = "Extract the payment transaction(s) visible in this image.",
+                        jsonSchema = RECEIPT_FACTS_SCHEMA,
+                        extraInstructions = receiptInstructions,
                         images = listOf(AiImage.BitmapImage(grayBitmap))
                     )
                     effectiveMode = "vision_grayscale_retry"
@@ -151,7 +159,7 @@ class ReceiptAiExtractor @Inject constructor(
                 }
             }
         }
-        val latencyMs = (System.nanoTime() - startNs) / 1_000_000
+        val receiptLatencyMs = (System.nanoTime() - startNs) / 1_000_000
 
         val rawJson = when (rawResult) {
             is AiResult.Success -> rawResult.data
@@ -159,7 +167,7 @@ class ReceiptAiExtractor @Inject constructor(
                 ChatDebugLog.record(
                     stage = "RECEIPT_EXTRACT_FAILURE",
                     userMessage = userNote,
-                    latencyMs = latencyMs,
+                    latencyMs = receiptLatencyMs,
                     parsedTool = effectiveMode,
                     note = listOfNotNull("${rawResult.error.code}: ${rawResult.error.message}", retryNote).joinToString(" | ")
                 )
@@ -172,7 +180,7 @@ class ReceiptAiExtractor @Inject constructor(
             ChatDebugLog.record(
                 stage = "RECEIPT_EXTRACT_EMPTY",
                 userMessage = userNote,
-                latencyMs = latencyMs,
+                latencyMs = receiptLatencyMs,
                 rawOutput = rawJson,
                 parsedTool = effectiveMode,
                 note = retryNote
@@ -180,34 +188,56 @@ class ReceiptAiExtractor @Inject constructor(
             return@withContext Result.failure(IllegalStateException("Could not find any transaction details in the image."))
         }
 
-        // Step 3: snap categories, tags, and unambiguous merchant variants onto canonical spellings,
-        // compute exact days_ago from extracted YYYY-MM-DD date, and keep notes clean
+        // Pass 2: parse the user's caption ONLY (zero OCR/image noise), if present.
+        val overrides = if (userNote.isNotBlank()) {
+            parseUserOverridesInternal(
+                userText = userNote,
+                expenseCategories = expenseCategories,
+                incomeCategories = incomeCategories,
+                existingTags = existingTags
+            )
+        } else {
+            emptyMap()
+        }
+
+        // Pass 3: deterministically merge receipt facts + user overrides, then canonicalize.
         val today = LocalDate.now()
         val profileId = runCatching { userPreferencesRepository.selectedProfileId.first() }.getOrNull()
         val existingMerchants = runCatching { transactionRepository.getMerchantsInProfile(profileId) }.getOrDefault(emptyList())
         val merchantAliases = runCatching { ruleRepository.getMerchantAliases() }.getOrDefault(emptyMap())
+
         val normalized = parsedItems.map { item ->
-            val map = item.toMutableMap()
-            val rawMerchant = map["merchant"]?.toString()?.trim().orEmpty()
-            if (rawMerchant.isNotEmpty()) {
-                map["merchant"] = resolveMerchant(rawMerchant, existingMerchants, merchantAliases)
-            }
-            val isIncome = map["type"]?.toString()?.equals("INCOME", ignoreCase = true) == true
+            val map = mergeReceiptAndOverrides(item, overrides)
+
+            val rawMerchant = cleanString(map["merchant"])
+            map["merchant"] = rawMerchant?.let { resolveMerchant(it, existingMerchants, merchantAliases) }
+
+            val isIncome = cleanString(map["type"])?.equals("INCOME", ignoreCase = true) == true
             val allowed = if (isIncome && incomeCategories.isNotEmpty()) incomeCategories
             else expenseCategories.ifEmpty { allCategories }
             val fallback = if (isIncome) "Income" else "Others"
             map["category"] = CategoryTaxonomyResolver.resolveCategory(
-                rawCategory = map["category"]?.toString(),
+                rawCategory = cleanString(map["category"]),
                 allowedCategories = allowed,
                 fallback = fallback
             )
-            val rawDate = map["date"]?.toString()?.trim().orEmpty()
-            val parsedDate = if (rawDate.isNotEmpty()) {
-                runCatching { LocalDate.parse(rawDate) }.getOrNull()
-            } else null
+
+            val parsedDate = cleanString(map["date"])?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             if (parsedDate != null) {
+                map["date"] = parsedDate.toString()
                 map["days_ago"] = ChronoUnit.DAYS.between(parsedDate, today).toInt().coerceAtLeast(0)
+            } else {
+                map["date"] = null
             }
+
+            map["time"] = cleanString(map["time"])
+            map["reference"] = cleanString(map["reference"])
+
+            val rawLoanDir = cleanString(map["loanDirection"])?.uppercase()
+            val validLoanDir = rawLoanDir?.takeIf { it == "LENT" || it == "BORROWED" || it == "REPAYMENT" }
+            map["loanDirection"] = validLoanDir
+            map["person"] = if (validLoanDir != null) cleanString(map["person"]) else null
+
             val rawTags = when (val t = map["tags"]) {
                 is List<*> -> t.mapNotNull { it?.toString() }
                 is String -> t.split(',')
@@ -218,35 +248,20 @@ class ReceiptAiExtractor @Inject constructor(
                 existingTags = existingTags,
                 allowNewTags = true
             )
-            // Preserve extracted time and reference in their dedicated fields (never dump into note).
-            val rawTime = map["time"]?.toString()?.trim().orEmpty()
-            map["time"] = rawTime.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
-            val rawRef = map["reference"]?.toString()?.trim().orEmpty()
-            map["reference"] = rawRef.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
-            val rawLoanDir = map["loanDirection"]?.toString()?.trim()?.uppercase().orEmpty()
-            val allowedLoanDir = when (rawLoanDir) {
-                "REPAYMENT" -> "REPAYMENT".takeIf { REPAYMENT_INTENT_REGEX.containsMatchIn(userNote) }
-                "LENT" -> "LENT".takeIf { LENT_INTENT_REGEX.containsMatchIn(userNote) }
-                "BORROWED" -> "BORROWED".takeIf { BORROWED_INTENT_REGEX.containsMatchIn(userNote) }
-                else -> null
-            }
-            map["loanDirection"] = allowedLoanDir
-            val rawPerson = map["person"]?.toString()?.trim()
-                ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
-            map["person"] = if (allowedLoanDir != null) rawPerson else null
-            // Populate note strictly when the user explicitly wrote "note:" / "notes:" in their message.
-            map["note"] = extractExplicitNote(userNote)
+
+            map["note"] = cleanString(map["note"])
             map
         }
 
         ChatDebugLog.record(
             stage = "RECEIPT_EXTRACT",
             userMessage = userNote,
-            latencyMs = latencyMs,
+            latencyMs = receiptLatencyMs,
             rawOutput = rawJson,
             parsedTool = effectiveMode,
             note = listOfNotNull(
                 if (preferVision) "script=NONE items=${normalized.size}" else "script=${ocrScript.name} items=${normalized.size}",
+                if (overrides.isNotEmpty()) "overrides=${overrides.keys.joinToString(",")}" else null,
                 retryNote
             ).joinToString(" | ")
         )
@@ -260,25 +275,121 @@ class ReceiptAiExtractor @Inject constructor(
         )
     }
 
-    private fun buildInstructions(
+    /**
+     * Parses a standalone user instruction/caption (with no receipt or OCR context) into
+     * optional transaction override fields. Reusable for sticky batch defaults.
+     */
+    suspend fun parseUserOverrides(userText: String): Result<Map<String, Any?>> = withContext(Dispatchers.IO) {
+        if (userText.isBlank()) return@withContext Result.success(emptyMap())
+        val visibleCategories = runCatching {
+            categoryRepository.getVisibleCategories().first()
+        }.getOrDefault(emptyList())
+        val expenseCategories = visibleCategories.filter { !it.isIncome }.map { it.name }
+        val incomeCategories = visibleCategories.filter { it.isIncome }.map { it.name }
+        val existingTags = runCatching { tagRepository.observeAllTagNames().first() }.getOrDefault(emptyList())
+        Result.success(parseUserOverridesInternal(userText, expenseCategories, incomeCategories, existingTags))
+    }
+
+    private suspend fun parseUserOverridesInternal(
+        userText: String,
         expenseCategories: List<String>,
         incomeCategories: List<String>,
-        existingTags: List<String>,
-        userNote: String
+        existingTags: List<String>
+    ): Map<String, Any?> {
+        val instructions = buildUserOverrideInstructions(expenseCategories, incomeCategories, existingTags)
+        val startNs = System.nanoTime()
+        val result = localAiClient.extractJson(
+            input = userText,
+            jsonSchema = USER_OVERRIDES_SCHEMA,
+            extraInstructions = instructions
+        )
+        val latencyMs = (System.nanoTime() - startNs) / 1_000_000
+        return when (result) {
+            is AiResult.Success -> {
+                val parsed = parseSingleObject(result.data)
+                ChatDebugLog.record(
+                    stage = "USER_OVERRIDES",
+                    userMessage = userText,
+                    latencyMs = latencyMs,
+                    rawOutput = result.data,
+                    parsedTool = "user_overrides",
+                    note = "keys=${parsed.entries.filter { hasValue(it.value) }.joinToString(",") { it.key }}"
+                )
+                parsed
+            }
+            is AiResult.Failure -> {
+                ChatDebugLog.record(
+                    stage = "USER_OVERRIDES_FAILURE",
+                    userMessage = userText,
+                    latencyMs = latencyMs,
+                    note = "${result.error.code}: ${result.error.message}"
+                )
+                emptyMap()
+            }
+        }
+    }
+
+    private fun mergeReceiptAndOverrides(
+        receipt: Map<String, Any?>,
+        overrides: Map<String, Any?>
+    ): MutableMap<String, Any?> {
+        val merged = receipt.toMutableMap()
+        // These fields belong exclusively to the user's message, never the receipt.
+        merged["loanDirection"] = null
+        merged["person"] = null
+        merged["tags"] = emptyList<String>()
+        merged["note"] = null
+
+        for ((key, value) in overrides) {
+            if (!hasValue(value)) continue
+            if (key == "loanDirection") {
+                val dir = cleanString(value)?.uppercase()
+                if (dir == "LENT" || dir == "BORROWED" || dir == "REPAYMENT") {
+                    merged["loanDirection"] = dir
+                }
+                continue
+            }
+            merged[key] = value
+        }
+        return merged
+    }
+
+    private fun buildReceiptInstructions(
+        expenseCategories: List<String>,
+        incomeCategories: List<String>
     ): String = buildString {
-        appendLine("Extract the final paid or received transaction(s) from this receipt or payment screenshot.")
+        appendLine("Extract the final paid or received transaction(s) visible in this receipt or payment screenshot.")
         appendLine("Prefer the final paid total rather than subtotal, tax, discount, or balance.")
-        appendLine("merchant (labeled \"Where\" in the app): shop, payee, or person name — not a payment app or bank name. If the user note specifies a where/merchant override, use it here and do NOT repeat it in note.")
-        appendLine("Use type EXPENSE for money paid/sent, INCOME for money received/refund/cashback.")
-        appendLine("account: bank name and/or last 4 digits of the account or card if visible (e.g. \"HDFC 1234\"). Leave empty if absent.")
-        appendLine("currency: ISO currency code when shown or implied.")
+        appendLine("merchant (labeled \"Where\" in the app): shop, payee, or recipient name — not a payment app or bank name.")
+        appendLine("type: EXPENSE for money paid/sent, INCOME for money received/refund/cashback.")
+        appendLine("account: bank name and/or last 4 digits of the account or card if visible. Leave empty if absent.")
+        appendLine("currency: ISO currency code (e.g. INR, USD) when shown or implied.")
         appendLine("date: exact transaction date visible in YYYY-MM-DD format (today is ${LocalDate.now()}). Leave empty if absent.")
         appendLine("time: exact transaction time visible in 24-hour HH:mm format (e.g. 14:35). Leave empty if absent.")
         appendLine("reference: UTR, UPI ref no, transaction ID, or order ID if visible. Leave empty if absent.")
-        appendLine("loanDirection: ONLY from the User note (never guess from the receipt text): \"REPAYMENT\" if the user says repaid/returned/paid back, \"LENT\" if they say lent/loan, \"BORROWED\" if they say borrowed; otherwise \"NONE\".")
-        appendLine("person: ONLY from the User note when loanDirection is LENT, BORROWED, or REPAYMENT (empty string otherwise).")
-        appendLine("tags: extract any tags requested in the user note (matching existing tag spellings when close). Empty array [] if none.")
-        appendLine("note: ONLY fill if the user explicitly writes \"note:\" or \"notes:\" followed by text. Otherwise leave empty \"\".")
+        if (expenseCategories.isNotEmpty()) {
+            appendLine("Allowed expense categories (exact names only): ${expenseCategories.joinToString(", ")}")
+        }
+        if (incomeCategories.isNotEmpty()) {
+            appendLine("Allowed income categories (exact names only): ${incomeCategories.joinToString(", ")}")
+        }
+    }.trim()
+
+    private fun buildUserOverrideInstructions(
+        expenseCategories: List<String>,
+        incomeCategories: List<String>,
+        existingTags: List<String>
+    ): String = buildString {
+        appendLine("Extract ONLY the transaction fields explicitly stated by the user in this message.")
+        appendLine("Leave every field empty (\"\" or []) if the user did not mention it. Do NOT invent or guess values.")
+        appendLine("merchant (labeled \"Where\" in the app): set only if the user specifies a shop, payee, or \"where\" value.")
+        appendLine("category: set only if the user specifies a category, using exact names from the lists below.")
+        appendLine("type: \"EXPENSE\" or \"INCOME\" only if the user explicitly specifies it; otherwise \"\".")
+        appendLine("account, date (YYYY-MM-DD), time (HH:mm), reference: set only if stated by the user.")
+        appendLine("loanDirection: \"NONE\" unless the user explicitly describes a loan or repayment (\"LENT\", \"BORROWED\", or \"REPAYMENT\").")
+        appendLine("person: counterparty name only when loanDirection is LENT, BORROWED, or REPAYMENT; otherwise \"\".")
+        appendLine("tags: only tags requested by the user (match existing tag spellings when close). Empty array [] if none.")
+        appendLine("note: ONLY if the user explicitly provides a note to save (e.g. via \"note:\" / \"notes:\"). Do NOT copy field overrides or \"no notes\" into note.")
         if (expenseCategories.isNotEmpty()) {
             appendLine("Allowed expense categories (exact names only): ${expenseCategories.joinToString(", ")}")
         }
@@ -288,10 +399,17 @@ class ReceiptAiExtractor @Inject constructor(
         if (existingTags.isNotEmpty()) {
             appendLine("Existing tags: ${existingTags.joinToString(", ")}")
         }
-        if (userNote.isNotBlank()) {
-            appendLine("User note: $userNote")
-        }
     }.trim()
+
+    private fun parseSingleObject(raw: String): Map<String, Any?> {
+        val extracted = JsonExtractor.extractJson(raw) ?: return emptyMap()
+        return runCatching {
+            when (val root = json.parseToJsonElement(extracted)) {
+                is JsonObject -> jsonObjectToMap(root)
+                else -> emptyMap()
+            }
+        }.getOrDefault(emptyMap())
+    }
 
     private fun parseItems(raw: String): List<Map<String, Any?>> {
         val extracted = JsonExtractor.extractJson(raw) ?: return emptyList()
@@ -326,6 +444,20 @@ class ReceiptAiExtractor @Inject constructor(
         is JsonArray -> el.map { jsonElementToAny(it) }
         is JsonObject -> jsonObjectToMap(el)
     }
+
+    private fun hasValue(value: Any?): Boolean = when (value) {
+        null -> false
+        is String -> cleanString(value) != null
+        is Collection<*> -> value.isNotEmpty()
+        else -> true
+    }
+
+    private fun cleanString(value: Any?): String? =
+        value?.toString()?.trim()?.takeIf {
+            it.isNotEmpty() &&
+                !it.equals("null", ignoreCase = true) &&
+                !it.equals("none", ignoreCase = true)
+        }
 
     private fun loadGrayscaleBitmap(uri: Uri): Bitmap? {
         val file = uri.takeIf { it.scheme == "file" }?.path?.let { File(it) }
@@ -393,37 +525,14 @@ class ReceiptAiExtractor @Inject constructor(
         return prefixMatches.singleOrNull() ?: cleaned
     }
 
-    /**
-     * Extracts text after an explicit "note:" or "notes:" label in the user's caption message.
-     * Stops at newlines, hashtags, or another inline field label so field overrides never leak into notes.
-     */
-    private fun extractExplicitNote(text: String): String? {
-        val match = EXPLICIT_NOTE_REGEX.find(text) ?: return null
-        val value = match.groupValues[1]
-            .replace(TRAILING_FIELD_LABEL_REGEX, "")
-            .trim()
-            .trimEnd(',', ';')
-            .trim()
-        return value.takeIf {
-            it.isNotEmpty() &&
-                !it.equals("none", ignoreCase = true) &&
-                !it.equals("no note", ignoreCase = true) &&
-                !it.equals("no notes", ignoreCase = true) &&
-                !it.equals("nil", ignoreCase = true) &&
-                !it.equals("null", ignoreCase = true)
-        }
-    }
-
     private companion object {
         const val TAG = "ReceiptAiExtractor"
         const val MIN_OCR_CHARS = 10
-        val EXPLICIT_NOTE_REGEX = Regex("(?i)\\bnotes?\\s*:\\s*([^\\n;#]+)")
-        val TRAILING_FIELD_LABEL_REGEX = Regex("(?i)\\s+(?:where|merchant|category|tags?|account|date|time|ref|reference|lent|borrowed|repay|repayment|person)\\s*:.*$")
-        val REPAYMENT_INTENT_REGEX = Regex("(?i)\\b(repay|repaid|repayment|returned|paid\\s+back|gave\\s+back|settle|settled)\\b")
-        val LENT_INTENT_REGEX = Regex("(?i)\\b(lent|lend|loan|advance)\\b")
-        val BORROWED_INTENT_REGEX = Regex("(?i)\\b(borrowed|borrow|owe|owed)\\b")
-        val RECEIPT_JSON_SCHEMA = """
-            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","time":"HH:mm","days_ago":number,"reference":string,"loanDirection":"NONE|LENT|BORROWED|REPAYMENT","person":string,"tags":[string],"note":string}]}
+        val RECEIPT_FACTS_SCHEMA = """
+            {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","time":"HH:mm","reference":string}]}
+        """.trimIndent()
+        val USER_OVERRIDES_SCHEMA = """
+            {"merchant":string,"category":string,"type":string,"account":string,"date":"YYYY-MM-DD","time":"HH:mm","reference":string,"loanDirection":"NONE|LENT|BORROWED|REPAYMENT","person":string,"tags":[string],"note":string}
         """.trimIndent()
     }
 }
