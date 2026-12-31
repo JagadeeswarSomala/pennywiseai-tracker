@@ -78,6 +78,37 @@ class ChatViewModel @Inject constructor(
         _pendingImageUri.value = null
     }
 
+    // Sticky batch defaults applied to subsequent screenshot scans until cleared.
+    private val _scanDefaults = MutableStateFlow<Map<String, Any?>>(emptyMap())
+    val scanDefaults: StateFlow<Map<String, Any?>> = _scanDefaults.asStateFlow()
+
+    fun setScanDefaultsFromText(text: String) {
+        if (text.isBlank()) {
+            _scanDefaults.value = emptyMap()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            try {
+                val parsed = receiptAiExtractor.parseUserOverrides(text).getOrElse { emptyMap() }
+                _scanDefaults.value = parsed.filterValues { v ->
+                    when (v) {
+                        null -> false
+                        is String -> v.isNotBlank() && !v.equals("null", ignoreCase = true) && !v.equals("none", ignoreCase = true)
+                        is Collection<*> -> v.isNotEmpty()
+                        else -> true
+                    }
+                }
+            } finally {
+                _uiState.value = _uiState.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun clearScanDefaults() {
+        _scanDefaults.value = emptyMap()
+    }
+
     val downloadProgress: StateFlow<Int> = modelDownloader.progress
         .map { (it.downloadedBytes * 100 / it.totalBytes.coerceAtLeast(1)).toInt() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
@@ -454,8 +485,11 @@ class ChatViewModel @Inject constructor(
                 val extractionUri = receiptPath?.let { path ->
                     receiptManager.storedReceiptFile(path)?.takeIf { it.exists() }?.let(Uri::fromFile)
                 } ?: imageUri
-                val extracted = receiptAiExtractor.extractTransactions(extractionUri, note)
-                    .getOrElse { throw it }
+                val extracted = receiptAiExtractor.extractTransactions(
+                    imageUri = extractionUri,
+                    userNote = note,
+                    baseOverrides = _scanDefaults.value
+                ).getOrElse { throw it }
                 llmRepository.proposeExtractedAdds(
                     items = extracted.items,
                     sourceText = extracted.sourceText,
@@ -514,6 +548,7 @@ class ChatViewModel @Inject constructor(
         // Same thread as the send's own code, so it can't propose a card after this line.
         sendJob?.cancel()
         llmRepository.clearPendingAction()
+        clearScanDefaults()
         viewModelScope.launch {
             llmRepository.deleteAllMessages()
             _uiState.value = _uiState.value.copy(

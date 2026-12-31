@@ -110,6 +110,8 @@ fun ChatScreen(
     val isConfirming by viewModel.isConfirming.collectAsStateWithLifecycle()
     val isDeveloperMode by viewModel.isDeveloperModeEnabled.collectAsStateWithLifecycle()
     val useVisionForReceipts by viewModel.useVisionForReceipts.collectAsStateWithLifecycle()
+    val scanDefaults by viewModel.scanDefaults.collectAsStateWithLifecycle()
+    var showDefaultsDialog by rememberSaveable { mutableStateOf(false) }
     val chatStats by viewModel.chatStats.collectAsStateWithLifecycle()
     val downloadProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val downloadedMB by viewModel.downloadedMB.collectAsStateWithLifecycle()
@@ -247,6 +249,7 @@ fun ChatScreen(
                         visible = messages.isNotEmpty() && modelState != ModelState.LOADING,
                         useVisionForReceipts = useVisionForReceipts,
                         onToggleVisionMode = { viewModel.setUseVisionForReceipts(!useVisionForReceipts) },
+                        onSetScanDefaults = { showDefaultsDialog = true },
                         onClear = viewModel::clearChat
                     )
                 }
@@ -559,6 +562,59 @@ fun ChatScreen(
                                         focusRequester.requestFocus()
                                     }
                                 }
+                                if (scanDefaults.isNotEmpty()) {
+                                    val summary = scanDefaults.entries.mapNotNull { (k, v) ->
+                                        when (v) {
+                                            is Collection<*> -> v.takeIf { it.isNotEmpty() }?.joinToString(", ") { "#$it" }
+                                            null -> null
+                                            else -> v.toString().takeIf { it.isNotBlank() }?.let { if (k == "loanDirection") it.lowercase().replaceFirstChar(Char::uppercase) else it }
+                                        }
+                                    }.joinToString(" · ")
+                                    if (summary.isNotBlank()) {
+                                        InputChip(
+                                            selected = true,
+                                            onClick = { showDefaultsDialog = true },
+                                            label = { Text("Defaults: $summary") },
+                                            trailingIcon = {
+                                                IconButton(
+                                                    onClick = viewModel::clearScanDefaults,
+                                                    modifier = Modifier.size(InputChipDefaults.IconSize)
+                                                ) {
+                                                    Icon(Icons.Default.Close, contentDescription = "Clear scan defaults")
+                                                }
+                                            },
+                                            modifier = Modifier.padding(horizontal = Spacing.xs)
+                                        )
+                                    }
+                                }
+                                if (showDefaultsDialog) {
+                                    var defaultsDraft by rememberSaveable { mutableStateOf("") }
+                                    AlertDialog(
+                                        onDismissRequest = { showDefaultsDialog = false },
+                                        title = { Text("Defaults for next scans") },
+                                        text = {
+                                            OutlinedTextField(
+                                                value = defaultsDraft,
+                                                onValueChange = { defaultsDraft = it },
+                                                placeholder = { Text("e.g. Where: Shop name\nCategory: Agriculture") },
+                                                minLines = 2,
+                                                maxLines = 4,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        },
+                                        confirmButton = {
+                                            TextButton(
+                                                onClick = {
+                                                    viewModel.setScanDefaultsFromText(defaultsDraft.trim())
+                                                    showDefaultsDialog = false
+                                                }
+                                            ) { Text("Apply") }
+                                        },
+                                        dismissButton = {
+                                            TextButton(onClick = { showDefaultsDialog = false }) { Text("Cancel") }
+                                        }
+                                    )
+                                }
                                 pendingImageUri?.let { uri ->
                                     Surface(
                                         modifier = Modifier
@@ -668,12 +724,13 @@ private fun chatListPadding() = PaddingValues(
     bottom = Spacing.md
 )
 
-/** The header's overflow: Image scan mode toggle (Vision vs OCR), AI Debug Log, and Clear Chat. */
+/** The header's overflow: Image scan mode toggle (Vision vs OCR), batch defaults, AI Debug Log, and Clear Chat. */
 @Composable
 private fun ClearChatAction(
     visible: Boolean,
     useVisionForReceipts: Boolean,
     onToggleVisionMode: () -> Unit,
+    onSetScanDefaults: () -> Unit,
     onClear: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -703,6 +760,14 @@ private fun ClearChatAction(
                 onClick = {
                     onToggleVisionMode()
                     menuOpen = false
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Defaults for next scans") },
+                leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onSetScanDefaults()
                 }
             )
             DropdownMenuItem(

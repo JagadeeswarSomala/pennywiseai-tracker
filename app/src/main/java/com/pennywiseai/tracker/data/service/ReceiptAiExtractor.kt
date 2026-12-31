@@ -77,7 +77,8 @@ class ReceiptAiExtractor @Inject constructor(
 
     suspend fun extractTransactions(
         imageUri: Uri,
-        userNote: String = ""
+        userNote: String = "",
+        baseOverrides: Map<String, Any?> = emptyMap()
     ): Result<ExtractedReceipt> = withContext(Dispatchers.IO) {
         val image = AiImage.UriImage(imageUri)
         val visibleCategories = runCatching {
@@ -189,7 +190,7 @@ class ReceiptAiExtractor @Inject constructor(
         }
 
         // Pass 2: parse the user's caption ONLY (zero OCR/image noise), if present.
-        val overrides = if (userNote.isNotBlank()) {
+        val perImageOverrides = if (userNote.isNotBlank()) {
             parseUserOverridesInternal(
                 userText = userNote,
                 expenseCategories = expenseCategories,
@@ -198,6 +199,10 @@ class ReceiptAiExtractor @Inject constructor(
             )
         } else {
             emptyMap()
+        }
+        val overrides = buildMap<String, Any?> {
+            baseOverrides.forEach { (k, v) -> if (hasValue(v)) put(k, v) }
+            perImageOverrides.forEach { (k, v) -> if (hasValue(v)) put(k, v) }
         }
 
         // Pass 3: deterministically merge receipt facts + user overrides, then canonicalize.
