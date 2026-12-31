@@ -224,10 +224,16 @@ class ReceiptAiExtractor @Inject constructor(
             val rawRef = map["reference"]?.toString()?.trim().orEmpty()
             map["reference"] = rawRef.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
             val rawLoanDir = map["loanDirection"]?.toString()?.trim()?.uppercase().orEmpty()
-            map["loanDirection"] = rawLoanDir.takeIf { it == "LENT" || it == "BORROWED" || it == "REPAYMENT" }
+            val allowedLoanDir = when (rawLoanDir) {
+                "REPAYMENT" -> "REPAYMENT".takeIf { REPAYMENT_INTENT_REGEX.containsMatchIn(userNote) }
+                "LENT" -> "LENT".takeIf { LENT_INTENT_REGEX.containsMatchIn(userNote) }
+                "BORROWED" -> "BORROWED".takeIf { BORROWED_INTENT_REGEX.containsMatchIn(userNote) }
+                else -> null
+            }
+            map["loanDirection"] = allowedLoanDir
             val rawPerson = map["person"]?.toString()?.trim()
                 ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("none", ignoreCase = true) }
-            map["person"] = if (map["loanDirection"] != null) rawPerson else null
+            map["person"] = if (allowedLoanDir != null) rawPerson else null
             // Populate note strictly when the user explicitly wrote "note:" / "notes:" in their message.
             map["note"] = extractExplicitNote(userNote)
             map
@@ -269,8 +275,8 @@ class ReceiptAiExtractor @Inject constructor(
         appendLine("date: exact transaction date visible in YYYY-MM-DD format (today is ${LocalDate.now()}). Leave empty if absent.")
         appendLine("time: exact transaction time visible in 24-hour HH:mm format (e.g. 14:35). Leave empty if absent.")
         appendLine("reference: UTR, UPI ref no, transaction ID, or order ID if visible. Leave empty if absent.")
-        appendLine("loanDirection: \"REPAYMENT\" if the user says a loan/amount was repaid, returned, or paid back; \"LENT\" if they lent/gave money to a person to be returned; \"BORROWED\" if borrowed from a person; else \"NONE\".")
-        appendLine("person: name of the person for LENT, BORROWED, or REPAYMENT (empty string if NONE).")
+        appendLine("loanDirection: ONLY from the User note (never guess from the receipt text): \"REPAYMENT\" if the user says repaid/returned/paid back, \"LENT\" if they say lent/loan, \"BORROWED\" if they say borrowed; otherwise \"NONE\".")
+        appendLine("person: ONLY from the User note when loanDirection is LENT, BORROWED, or REPAYMENT (empty string otherwise).")
         appendLine("tags: extract any tags requested in the user note (matching existing tag spellings when close). Empty array [] if none.")
         appendLine("note: ONLY fill if the user explicitly writes \"note:\" or \"notes:\" followed by text. Otherwise leave empty \"\".")
         if (expenseCategories.isNotEmpty()) {
@@ -413,6 +419,9 @@ class ReceiptAiExtractor @Inject constructor(
         const val MIN_OCR_CHARS = 10
         val EXPLICIT_NOTE_REGEX = Regex("(?i)\\bnotes?\\s*:\\s*([^\\n;#]+)")
         val TRAILING_FIELD_LABEL_REGEX = Regex("(?i)\\s+(?:where|merchant|category|tags?|account|date|time|ref|reference|lent|borrowed|repay|repayment|person)\\s*:.*$")
+        val REPAYMENT_INTENT_REGEX = Regex("(?i)\\b(repay|repaid|repayment|returned|paid\\s+back|gave\\s+back|settle|settled)\\b")
+        val LENT_INTENT_REGEX = Regex("(?i)\\b(lent|lend|loan|advance)\\b")
+        val BORROWED_INTENT_REGEX = Regex("(?i)\\b(borrowed|borrow|owe|owed)\\b")
         val RECEIPT_JSON_SCHEMA = """
             {"items":[{"amount":number,"merchant":string,"category":string,"type":"EXPENSE|INCOME","account":string,"currency":string,"date":"YYYY-MM-DD","time":"HH:mm","days_ago":number,"reference":string,"loanDirection":"NONE|LENT|BORROWED|REPAYMENT","person":string,"tags":[string],"note":string}]}
         """.trimIndent()
